@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Starling Composer
+Comment=Analyze and recombine audio by acoustic features
+Exec=starlingcomposer
+Icon=starlingcomposer
+Terminal=false
+Categories=AudioVideo;Audio;

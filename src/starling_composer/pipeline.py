@@ -39,7 +39,7 @@ def build_and_export(
     reverse: bool,
     crossfade_ms: float,
     target_segments: list[Segment] | None = None,
-    clusters: int = 6,
+    clusters: int | tuple[int, int] = 6,
     write_manifest: bool = True,
     target_duration: float | None = None,
 ) -> tuple[Composition, Path]:

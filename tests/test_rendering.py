@@ -2,8 +2,8 @@ from pathlib import Path
 
 import numpy as np
 
-from audio_mosaic.models import Composition, Segment
-from audio_mosaic.rendering import synthesize
+from starling_composer.models import Composition, Segment
+from starling_composer.rendering import synthesize
 
 
 def test_crossfade_shortens_output_without_clicking_at_boundary() -> None:

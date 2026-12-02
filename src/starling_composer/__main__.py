@@ -7,7 +7,7 @@ from .ui.main_window import MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("AudioMosaic")
+    app.setApplicationName("Starling Composer")
     window = MainWindow()
     window.show()
     return app.exec()

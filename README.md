@@ -1,6 +1,6 @@
-# AudioMosaic
+# Starling Composer
 
-AudioMosaic is a local-first desktop tool for feature-driven audio recomposition. It loads
+Starling Composer is a local-first desktop tool for feature-driven audio recomposition. It loads
 audio, segments it by onsets, beats, or a fixed duration, extracts modern acoustic features,
 then rearranges the segments with a selection of deterministic and randomized algorithms.
 
@@ -13,12 +13,14 @@ then rearranges the segments with a selection of deterministic and randomized al
 4. Choose which extracted features drive sorting, clustering, or similarity.
 5. Select a recomposition algorithm and render a temporary preview with an optional
    crossfade specified in milliseconds (40 ms by default).
-6. Play the preview directly in AudioMosaic or download it as a WAV file.
+6. Play the preview directly in Starling Composer or download it as a WAV file.
 
 Minimum, maximum, and fixed segment lengths are entered in milliseconds. Maximum length
 defaults to 1000 ms and applies to every segmentation mode. Optionally, set a target
 composition length such as `2:30`; the selected algorithm will repeat or trim its segment
 order to approximate that rendered duration.
+For cluster-based recomposition, set an inclusive minimum and maximum cluster count;
+the seed chooses a count in that range for each render. The defaults are 6 and 10.
 
 **Adaptive beats** tracks changing beat duration across the file and places boundaries using
 power-of-two spans: quarter-beat, half-beat, one beat, two beats, and four beats. Stronger
@@ -43,6 +45,8 @@ complete utterances.
 
 - Feature sort
 - Nearest-neighbor walk
+- Similarity clump walk
+- Lévy flight
 - Markov transition
 - Similarity mashup: walks through each source segment and follows it with the most
   similar different source segment. Segments may be reused.
@@ -53,13 +57,49 @@ complete utterances.
 See [Recomposition Methods](RECOMPOSITION_METHODS.md) for detailed descriptions and
 suggested uses.
 
-## Install and run
+## Standalone packages
+
+The **Build standalone packages** GitHub Actions workflow builds Linux x86-64
+AppImage and Debian packages, a Windows x64 installer, and an Apple Silicon macOS
+disk image. After pushing these changes, open the repository's **Actions** tab,
+select the workflow and a completed run, and download the desired artifact. You can
+also start a build using **Run workflow**. The matching source archive is a separate
+artifact.
+
+- Linux: make the AppImage executable and run it, or install the `.deb` with
+  `sudo apt install ./starlingcomposer_*.deb`. AppImages normally require FUSE; use
+  `--appimage-extract-and-run` if FUSE is unavailable. The workflow builds on
+  Ubuntu 22.04; other Linux systems still need their usual desktop libraries.
+- Windows: run the setup executable.
+- macOS: open the disk image and drag Starling Composer into Applications.
+
+The Windows and macOS packages are unsigned, and the macOS app is not notarized.
+Operating systems may warn or block them until the user explicitly approves them.
+Signing and notarization require the corresponding developer credentials.
+
+### Building locally
+
+Build on the target operating system with Python 3.11 and the platform's packaging
+tools. On Linux, install `dpkg-deb` and `appimagetool`, then:
+
+```bash
+python -m pip install ".[packaging]"
+python packaging/freeze.py
+python packaging/build_linux.py --appimagetool /path/to/appimagetool
+```
+
+Packages are written to `build/packages/`. Linux packages require at least the glibc
+version of the machine that built them; use an older supported build host for wider
+compatibility. The workflow contains the native Windows and macOS packaging steps.
+
+## Run from source
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -e .
-audiomosaic
+python -m pip install -r requirements.txt
+python -m pip install --no-deps -e .
+starlingcomposer
 ```
 
-AudioMosaic processes audio locally. No audio or analysis data is uploaded.
+Starling Composer processes audio locally. No audio or analysis data is uploaded.

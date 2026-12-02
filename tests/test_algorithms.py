@@ -1,15 +1,17 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-from audio_mosaic.algorithms import ALGORITHMS, compose
-from audio_mosaic.models import Segment
-from audio_mosaic.ui.main_window import parse_duration
+from starling_composer import algorithms
+from starling_composer.algorithms import ALGORITHMS, compose
+from starling_composer.models import Segment
+from starling_composer.ui.main_window import parse_duration
 
 
-def make_segments() -> list[Segment]:
+def make_segments(count: int = 8) -> list[Segment]:
     segments = []
-    for index in range(8):
+    for index in range(count):
         samples = np.full(100, index, dtype=np.float32)
         segments.append(
             Segment(
@@ -57,6 +59,126 @@ def test_seeded_random_algorithm_is_reproducible() -> None:
     assert [segment.index for segment in first.segments] == [
         segment.index for segment in second.segments
     ]
+
+
+@pytest.mark.parametrize("algorithm", ["Markov transition", "Cluster then shuffle"])
+def test_cluster_range_selects_seeded_inclusive_count(
+    algorithm: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counts = []
+    original = algorithms._kmeans
+
+    def record_count(matrix: np.ndarray, count: int, rng: np.random.Generator) -> np.ndarray:
+        counts.append(count)
+        return original(matrix, count, rng)
+
+    monkeypatch.setattr(algorithms, "_kmeans", record_count)
+    segments = make_segments(12)
+    for seed in range(20):
+        compose(segments, algorithm, ["Level"], seed=seed, clusters=(3, 5))
+    assert set(counts) == {3, 4, 5}
+    first_count = counts[0]
+    first = compose(segments, algorithm, ["Level"], seed=0, clusters=(3, 5))
+    assert counts[-1] == first_count
+    second = compose(segments, algorithm, ["Level"], seed=0, clusters=(3, 5))
+    assert first.segments == second.segments
+    fixed = compose(segments, algorithm, ["Level"], seed=2, clusters=4)
+    collapsed = compose(segments, algorithm, ["Level"], seed=2, clusters=(4, 4))
+    assert fixed.segments == collapsed.segments
+
+
+@pytest.mark.parametrize("bounds", [(0, 3), (5, 3)])
+def test_invalid_cluster_range_is_rejected(bounds: tuple[int, int]) -> None:
+    with pytest.raises(ValueError, match="Cluster range"):
+        compose(make_segments(), "Markov transition", ["Level"], clusters=bounds)
+
+
+def test_similarity_clump_walk_samples_local_regions_of_feature_path() -> None:
+    segments = make_segments(256)
+    values = np.concatenate(([0], np.random.default_rng(42).permutation(np.arange(1, 256))))
+    for segment, value in zip(segments, values, strict=True):
+        segment.features["Level"] = np.asarray([value], dtype=np.float32)
+        segment.features["Other"] = np.asarray([segment.index], dtype=np.float32)
+
+    first = compose(segments, "Similarity clump walk", ["Level"], seed=12)
+    repeat = compose(segments, "Similarity clump walk", ["Level"], seed=12)
+    different_seed = compose(segments, "Similarity clump walk", ["Level"], seed=13)
+    different_feature = compose(segments, "Similarity clump walk", ["Other"], seed=12)
+    order = [segment.index for segment in first.segments]
+    feature_steps = np.abs(np.diff(values[order]))
+    source_steps = np.abs(np.diff(order))
+
+    assert order == [segment.index for segment in repeat.segments]
+    assert order != [segment.index for segment in different_seed.segments]
+    assert order != [segment.index for segment in different_feature.segments]
+    assert len(order) == len(segments)
+    assert len(set(order)) < len(order)
+    assert np.count_nonzero(feature_steps <= 30) > len(feature_steps) * 0.75
+    assert np.count_nonzero(source_steps <= 30) < len(source_steps) * 0.5
+    assert max(feature_steps) > 30
+
+
+def test_similarity_clump_walk_handles_small_sources_and_target_duration() -> None:
+    single = make_segments(1)
+    assert compose(single, "Similarity clump walk", ["Level"]).segments == tuple(single)
+    composition = compose(
+        single, "Similarity clump walk", ["Level"], target_duration=5, crossfade_ms=0
+    )
+    assert composition.segments == tuple(single * 5)
+    assert composition.duration == 5
+
+
+def test_levy_flight_is_seeded_and_has_short_steps_and_long_jumps() -> None:
+    segments = make_segments(600)
+    values = np.random.default_rng(42).permutation(len(segments))
+    for segment, value in zip(segments, values, strict=True):
+        segment.features["Level"] = np.asarray([value], dtype=np.float32)
+    first = compose(segments, "Lévy flight", ["Level"], seed=12)
+    second = compose(segments, "Lévy flight", ["Level"], seed=12)
+    different = compose(segments, "Lévy flight", ["Level"], seed=13)
+    order = [segment.index for segment in first.segments]
+
+    assert order == [segment.index for segment in second.segments]
+    assert order != [segment.index for segment in different.segments]
+    assert sorted(order) == list(range(len(segments)))
+
+    remaining = set(order[1:])
+    ranks = []
+    for current, selected in zip(order, order[1:], strict=False):
+        distances = np.abs(values[list(remaining)] - values[current])
+        selected_distance = abs(values[selected] - values[current])
+        ranks.append(1 + np.count_nonzero(distances < selected_distance))
+        remaining.remove(selected)
+    assert sum(rank == 1 for rank in ranks) > len(ranks) * 0.5
+    assert sum(rank >= 5 for rank in ranks) > len(ranks) * 0.05
+    assert max(ranks) >= 20
+
+
+def test_levy_flight_uses_selected_features() -> None:
+    segments = make_segments(30)
+    values = np.random.default_rng(8).permutation(len(segments))
+    for segment, value in zip(segments, values, strict=True):
+        segment.features["Other"] = np.asarray([value], dtype=np.float32)
+        segment.features["Flat"] = np.asarray([0], dtype=np.float32)
+    by_level = compose(segments, "Lévy flight", ["Level"], seed=3)
+    by_other = compose(segments, "Lévy flight", ["Other"], seed=3)
+    combined = compose(segments, "Lévy flight", ["Flat", "Other"], seed=3)
+    assert [segment.index for segment in by_level.segments] != [
+        segment.index for segment in by_other.segments
+    ]
+    assert combined.segments == by_other.segments
+
+
+def test_levy_flight_handles_small_sources_and_target_duration() -> None:
+    single = make_segments(1)
+    assert compose(single, "Lévy flight", ["Level"]).segments == tuple(single)
+    two = make_segments(2)
+    composition = compose(
+        two, "Lévy flight", ["Level"], seed=4, target_duration=5, crossfade_ms=0
+    )
+    order = [segment.index for segment in composition.segments]
+    assert len(order) == 5
+    assert all(a != b for a, b in zip(order, order[1:], strict=False))
 
 
 def test_composition_approximates_requested_duration() -> None:

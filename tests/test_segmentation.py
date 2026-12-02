@@ -2,8 +2,8 @@ from pathlib import Path
 
 import numpy as np
 
-from audio_mosaic.models import AudioData
-from audio_mosaic.segmentation import segment_audio
+from starling_composer.models import AudioData
+from starling_composer.segmentation import segment_audio
 
 
 def test_empty_onset_list_falls_back_to_whole_silent_file() -> None:

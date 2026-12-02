@@ -22,8 +22,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSlider,
     QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -108,7 +106,7 @@ class RenderWorker(QRunnable):
         seed: int,
         reverse: bool,
         crossfade_ms: float,
-        clusters: int,
+        clusters: int | tuple[int, int],
         target_duration: float | None,
     ) -> None:
         super().__init__()
@@ -175,8 +173,7 @@ class TargetAnalysisWorker(QRunnable):
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("AudioMosaic")
-        self.resize(1050, 720)
+        self.setWindowTitle("Starling Composer")
         self.segments: list[Segment] = []
         self.target_segments: list[Segment] | None = None
         self.pool = QThreadPool.globalInstance()
@@ -190,6 +187,7 @@ class MainWindow(QMainWindow):
         self.player.playbackStateChanged.connect(self._playback_state_changed)
         self._build_ui()
         self._sync_controls()
+        self.resize(1050, self.minimumSizeHint().height())
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -199,7 +197,8 @@ class MainWindow(QMainWindow):
         workspace.addWidget(self._analysis_group(), 1)
         workspace.addWidget(self._composition_group(), 1)
         layout.addLayout(workspace)
-        layout.addWidget(self._results_group(), 1)
+        self.segment_summary = QLabel("No source segments analyzed.")
+        layout.addWidget(self.segment_summary)
         self.status = QLabel("Choose an audio file to begin.")
         layout.addWidget(self.status)
         self.progress_bar = QProgressBar()
@@ -213,6 +212,7 @@ class MainWindow(QMainWindow):
         form = QFormLayout(group)
         self.source_input = QLineEdit()
         self.source_input.setPlaceholderText("Source audio file")
+        self.source_input.textChanged.connect(self._sync_controls)
         source_button = QPushButton("Browse…")
         source_button.clicked.connect(lambda: self._choose_audio(self.source_input))
         source_row = QHBoxLayout()
@@ -232,6 +232,15 @@ class MainWindow(QMainWindow):
         self.sensitivity = QSlider(Qt.Horizontal)
         self.sensitivity.setRange(0, 100)
         self.sensitivity.setValue(50)
+        self.sensitivity_spin = QSpinBox()
+        self.sensitivity_spin.setAccessibleName("Detection sensitivity")
+        self.sensitivity_spin.setRange(0, 100)
+        self.sensitivity_spin.setValue(self.sensitivity.value())
+        self.sensitivity.valueChanged.connect(self.sensitivity_spin.setValue)
+        self.sensitivity_spin.valueChanged.connect(self.sensitivity.setValue)
+        sensitivity_row = QHBoxLayout()
+        sensitivity_row.addWidget(self.sensitivity, 1)
+        sensitivity_row.addWidget(self.sensitivity_spin)
         self.min_duration = QSpinBox()
         self.min_duration.setRange(10, 10_000)
         self.min_duration.setSingleStep(10)
@@ -248,7 +257,7 @@ class MainWindow(QMainWindow):
         self.max_duration.setValue(1000)
         self.max_duration.setSuffix(" ms")
         settings.addRow("Method:", self.method_combo)
-        settings.addRow("Detection sensitivity:", self.sensitivity)
+        settings.addRow("Detection sensitivity:", sensitivity_row)
         settings.addRow("Minimum length:", self.min_duration)
         settings.addRow("Fixed length:", self.fixed_duration)
         settings.addRow("Maximum length:", self.max_duration)
@@ -283,9 +292,26 @@ class MainWindow(QMainWindow):
         seed_row = QHBoxLayout()
         seed_row.addWidget(self.seed_spin, 1)
         seed_row.addWidget(self.random_seed_button)
-        self.cluster_spin = QSpinBox()
-        self.cluster_spin.setRange(2, 32)
-        self.cluster_spin.setValue(6)
+        self.cluster_controls = QWidget()
+        self.cluster_controls.setToolTip(
+            "The seed chooses one cluster count within this inclusive range for each render."
+        )
+        cluster_layout = QHBoxLayout(self.cluster_controls)
+        cluster_layout.setContentsMargins(0, 0, 0, 0)
+        self.cluster_min_spin = QSpinBox()
+        self.cluster_max_spin = QSpinBox()
+        self.cluster_min_spin.setAccessibleName("Minimum clusters")
+        self.cluster_max_spin.setAccessibleName("Maximum clusters")
+        for spin in (self.cluster_min_spin, self.cluster_max_spin):
+            spin.setRange(2, 32)
+        self.cluster_min_spin.setValue(6)
+        self.cluster_max_spin.setValue(10)
+        self.cluster_min_spin.valueChanged.connect(self._cluster_min_changed)
+        self.cluster_max_spin.valueChanged.connect(self._cluster_max_changed)
+        cluster_layout.addWidget(QLabel("Min:"))
+        cluster_layout.addWidget(self.cluster_min_spin)
+        cluster_layout.addWidget(QLabel("Max:"))
+        cluster_layout.addWidget(self.cluster_max_spin)
         self.crossfade_spin = QSpinBox()
         self.crossfade_spin.setRange(0, 2000)
         self.crossfade_spin.setSingleStep(1)
@@ -324,7 +350,7 @@ class MainWindow(QMainWindow):
         form.addRow("Algorithm:", self.algorithm_combo)
         form.addRow(self.target_group)
         form.addRow("Seed:", seed_row)
-        form.addRow("Clusters:", self.cluster_spin)
+        form.addRow("Clusters:", self.cluster_controls)
         form.addRow("Sort by:", self.sort_feature_combo)
         form.addRow("Crossfade:", self.crossfade_spin)
         form.addRow("Target length:", self.target_duration_input)
@@ -347,17 +373,6 @@ class MainWindow(QMainWindow):
         outer.addWidget(feature_group, 1)
         return group
 
-    def _results_group(self) -> QGroupBox:
-        group = QGroupBox("Analyzed segments")
-        layout = QVBoxLayout(group)
-        self.table = QTableWidget(0, 5)
-        self.table.setHorizontalHeaderLabels(
-            ["#", "Source", "Start", "Duration", "Summary"]
-        )
-        self.table.horizontalHeader().setStretchLastSection(True)
-        layout.addWidget(self.table)
-        return group
-
     def _choose_audio(self, field: QLineEdit) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -378,10 +393,12 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _sync_controls(self, _text: str | None = None) -> None:
+        self.analyze_button.setEnabled(bool(self.source_input.text().strip()) and not self._busy)
         is_fixed = self.method_combo.currentText() == "Fixed duration"
         is_subphrase = self.method_combo.currentText() == "Speech subphrases"
         self.fixed_duration.setEnabled(is_fixed)
         self.sensitivity.setEnabled(not is_fixed)
+        self.sensitivity_spin.setEnabled(not is_fixed)
         self.min_duration.setToolTip(
             "Controls the shortest permitted segment." if is_subphrase else ""
         )
@@ -390,7 +407,7 @@ class MainWindow(QMainWindow):
             self.algorithm_combo.currentText() == "Feature sort"
         )
         cluster_algorithms = {"Markov transition", "Cluster then shuffle"}
-        self.cluster_spin.setEnabled(self.algorithm_combo.currentText() in cluster_algorithms)
+        self.cluster_controls.setEnabled(self.algorithm_combo.currentText() in cluster_algorithms)
         target_needed = self.algorithm_combo.currentText() == (
             "Target-audio concatenative resynthesis"
         )
@@ -402,20 +419,16 @@ class MainWindow(QMainWindow):
         self.target_input.setStyleSheet(
             "border: 1px solid #b44;" if target_needed and not self.target_input.text() else ""
         )
-        self.render_button.setEnabled(bool(self.segments))
-        self.play_button.setEnabled(self.rendered_path is not None)
-        self.download_button.setEnabled(self.rendered_path is not None)
+        self.render_button.setEnabled(bool(self.segments) and not self._busy)
+        self.play_button.setEnabled(self.rendered_path is not None and not self._busy)
+        self.download_button.setEnabled(self.rendered_path is not None and not self._busy)
 
     def _set_busy(self, busy: bool, message: str) -> None:
         if busy == self._busy:
             self.status.setText(message)
             return
         self._busy = busy
-        self.analyze_button.setEnabled(not busy)
-        self.analyze_target_button.setEnabled(not busy and bool(self.segments))
-        self.render_button.setEnabled(not busy and bool(self.segments))
-        self.play_button.setEnabled(not busy and self.rendered_path is not None)
-        self.download_button.setEnabled(not busy and self.rendered_path is not None)
+        self._sync_controls()
         if busy:
             QApplication.setOverrideCursor(Qt.WaitCursor)
             self.progress_bar.show()
@@ -455,7 +468,11 @@ class MainWindow(QMainWindow):
         segments, target_segments = result
         self.segments = segments
         self.target_segments = target_segments
-        self._fill_table(segments)
+        durations = [segment.duration * 1000 for segment in segments]
+        self.segment_summary.setText(
+            f"Source segments: {len(segments)} · "
+            f"Shortest: {min(durations):.3f} ms · Longest: {max(durations):.3f} ms"
+        )
         available = set(segments[0].features)
         for check in self.composition_feature_checks:
             is_available = check.text() in available
@@ -464,23 +481,6 @@ class MainWindow(QMainWindow):
         self._sync_sort_features()
         self._set_busy(False, f"Ready: {len(segments)} source segments analyzed.")
         self._sync_controls()
-
-    def _fill_table(self, segments: list[Segment]) -> None:
-        self.table.setRowCount(len(segments))
-        for row, segment in enumerate(segments):
-            first_values = []
-            for value in segment.features.values():
-                first_values.append(f"{value[0]:.3g}")
-            values = (
-                str(segment.index + 1),
-                segment.source.name,
-                f"{segment.start_time:.3f}",
-                f"{segment.duration:.3f}",
-                " · ".join(first_values),
-            )
-            for column, text in enumerate(values):
-                self.table.setItem(row, column, QTableWidgetItem(text))
-        self.table.resizeColumnsToContents()
 
     def _start_render(self) -> None:
         algorithm = self.algorithm_combo.currentText()
@@ -514,7 +514,7 @@ class MainWindow(QMainWindow):
             self.seed_spin.value(),
             self.reverse_check.isChecked(),
             self.crossfade_spin.value(),
-            self.cluster_spin.value(),
+            (self.cluster_min_spin.value(), self.cluster_max_spin.value()),
             target_duration,
         )
         self._track_worker(worker)
@@ -576,12 +576,12 @@ class MainWindow(QMainWindow):
         self._sync_controls()
 
     def _show_error(self, message: str) -> None:
-        QMessageBox.critical(self, "AudioMosaic", message)
+        QMessageBox.critical(self, "Starling Composer", message)
 
     def _new_temporary_render_path(self) -> Path:
         if self._temp_directory is not None:
             self._temp_directory.cleanup()
-        self._temp_directory = tempfile.TemporaryDirectory(prefix="audiomosaic-")
+        self._temp_directory = tempfile.TemporaryDirectory(prefix="starlingcomposer-")
         return Path(self._temp_directory.name) / "composition.wav"
 
     @Slot()
@@ -646,6 +646,16 @@ class MainWindow(QMainWindow):
     @Slot()
     def _select_random_seed(self) -> None:
         self.seed_spin.setValue(secrets.randbelow(self.seed_spin.maximum() + 1))
+
+    @Slot(int)
+    def _cluster_min_changed(self, value: int) -> None:
+        if value > self.cluster_max_spin.value():
+            self.cluster_max_spin.setValue(value)
+
+    @Slot(int)
+    def _cluster_max_changed(self, value: int) -> None:
+        if value < self.cluster_min_spin.value():
+            self.cluster_min_spin.setValue(value)
 
     @Slot(str)
     def _target_input_changed(self, _text: str) -> None:

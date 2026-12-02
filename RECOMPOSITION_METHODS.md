@@ -1,7 +1,7 @@
-# AudioMosaic Recomposition Methods
+# Starling Composer Recomposition Methods
 
 All methods operate on the source segments and acoustic features selected in the
-Recomposition panel. If a target length is supplied, AudioMosaic trims or cycles the
+Recomposition panel. If a target length is supplied, Starling Composer trims or cycles the
 resulting order to approximate that duration using whole segments.
 
 ## Feature sort
@@ -22,6 +22,28 @@ Use this method when smooth timbral transitions are desired. Each transition res
 the previous segment, but the complete path can still explore substantially different
 material. The seed controls the starting point.
 
+## Similarity clump walk
+
+Builds a nearest-neighbor path through the selected feature space, starting with the
+first source segment. It then samples groups of nearby positions along that path,
+switching between a few local positions before moving to another region. Segments may
+be repeated or omitted, and the seed controls the sampling.
+
+Use this method for repeating, varied fragments that move between acoustically related
+regions. By default, the result contains as many segments as the source, though its
+duration can differ; Target Length can trim or cycle the result.
+
+## Lévy flight
+
+Starts at a random source segment and walks through the selected feature space, using
+each source segment once. At each step, unused segments are ranked by distance from
+the current segment. A power-law distribution favors nearby candidates while
+occasionally selecting more distant ones. The seed controls the walk.
+
+Use this method for mostly smooth acoustic transitions interrupted by occasional
+timbral, harmonic, or energetic jumps. The selected features determine similarity;
+as unused segments run out, even the nearest remaining choice may be distant.
+
 ## Markov transition
 
 Groups segments into feature clusters, learns the observed cluster-to-cluster
@@ -31,6 +53,8 @@ pattern. The seed controls random choices within and between clusters.
 Use this method to preserve a recognizable transition style from the source while
 changing the exact order. The **Clusters** setting controls how coarsely the source
 material is grouped.
+For each render, the seed chooses a cluster count from the inclusive **Clusters**
+range. The count is capped at the number of source segments.
 
 ## Similarity mashup
 
@@ -47,8 +71,9 @@ Groups similar source segments using the selected features, randomizes the order
 each cluster, and then randomizes the cluster order.
 
 Use this method to alternate between distinct regions of the source's timbre, harmony,
-or energy. The **Clusters** setting determines the number of groups, while the seed
-controls both types of shuffling.
+or energy. For each render, the seed chooses a count from the inclusive **Clusters**
+range and controls both types of shuffling. The count is capped at the number of source
+segments.
 
 ## Random with constraints
 
@@ -61,7 +86,7 @@ recording. A fixed seed reproduces the same result.
 ## Target-audio concatenative resynthesis
 
 Analyzes a second audio file and treats its segments as a feature contour. For each
-target segment, AudioMosaic selects the most similar source segment. Source segments
+target segment, Starling Composer selects the most similar source segment. Source segments
 may be reused.
 
 Use this method to approximate the timing, energy, timbre, or harmonic contour of a
@@ -75,7 +100,7 @@ and analyze the target in the Recomposition area, then render.
 ## Target Length
 
 A value such as `2:30` asks the selected algorithm to produce approximately two minutes
-and thirty seconds of audio. AudioMosaic preserves whole segments and cycles the
+and thirty seconds of audio. Starling Composer preserves whole segments and cycles the
 generated order when more material is needed. It stops at the whole-segment boundary
 nearest the requested duration, so the final file may be slightly shorter or longer.
 Crossfade overlap is included in the duration estimate.

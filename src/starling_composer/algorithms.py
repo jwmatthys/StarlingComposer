@@ -8,6 +8,8 @@ from .models import Composition, Segment
 ALGORITHMS = (
     "Feature sort",
     "Nearest-neighbor walk",
+    "Similarity clump walk",
+    "Lévy flight",
     "Markov transition",
     "Similarity mashup",
     "Cluster then shuffle",
@@ -24,7 +26,7 @@ def compose(
     seed: int = 0,
     reverse: bool = False,
     target_segments: list[Segment] | None = None,
-    clusters: int = 6,
+    clusters: int | tuple[int, int] = 6,
     target_duration: float | None = None,
     crossfade_ms: float = 40.0,
 ) -> Composition:
@@ -44,12 +46,16 @@ def compose(
         order = list(np.argsort(primary)[:: -1 if reverse else 1])
     elif algorithm == "Nearest-neighbor walk":
         order = _nearest_neighbor_walk(matrix, seed)
+    elif algorithm == "Similarity clump walk":
+        order = _similarity_clump_walk(matrix, seed)
+    elif algorithm == "Lévy flight":
+        order = _levy_flight_order(matrix, seed)
     elif algorithm == "Markov transition":
-        order = _markov_order(matrix, clusters, seed)
+        order = _markov_order(matrix, _cluster_count(clusters, seed), seed)
     elif algorithm == "Similarity mashup":
         order = _similarity_mashup_order(matrix)
     elif algorithm == "Cluster then shuffle":
-        order = _cluster_shuffle_order(matrix, clusters, seed)
+        order = _cluster_shuffle_order(matrix, _cluster_count(clusters, seed), seed)
     elif algorithm == "Random with constraints":
         order = _constrained_random_order(segments, seed)
     else:
@@ -68,6 +74,17 @@ def compose(
         algorithm,
         crossfade_ms,
     )
+
+
+def _cluster_count(clusters: int | tuple[int, int], seed: int) -> int:
+    if isinstance(clusters, int):
+        return clusters
+    lower, upper = clusters
+    if lower < 1 or lower > upper:
+        raise ValueError("Cluster range must be positive and ordered")
+    if lower == upper:
+        return lower
+    return int(np.random.default_rng(seed).integers(lower, upper + 1))
 
 
 def _fit_order_to_duration(
@@ -119,14 +136,62 @@ def _standardize_against(matrix: np.ndarray, reference: np.ndarray) -> np.ndarra
 
 def _nearest_neighbor_walk(matrix: np.ndarray, seed: int) -> list[int]:
     rng = np.random.default_rng(seed)
+    return _nearest_neighbor_path(matrix, int(rng.integers(len(matrix))))
+
+
+def _nearest_neighbor_path(matrix: np.ndarray, current: int) -> list[int]:
     remaining = set(range(len(matrix)))
-    current = int(rng.integers(len(matrix)))
     order = [current]
     remaining.remove(current)
     while remaining:
         candidates = np.fromiter(sorted(remaining), dtype=int)
         distances = np.linalg.norm(matrix[candidates] - matrix[current], axis=1)
         current = int(candidates[int(np.argmin(distances))])
+        order.append(current)
+        remaining.remove(current)
+    return order
+
+
+def _similarity_clump_walk(matrix: np.ndarray, seed: int) -> list[int]:
+    path = _nearest_neighbor_path(matrix, 0)
+    rng = np.random.default_rng(seed)
+    order: list[int] = []
+    while len(order) < len(path):
+        start = int(rng.integers(len(path)))
+        span = int(rng.integers(13, 26))
+        anchors = [start]
+        for _ in range(int(rng.integers(1, 4))):
+            anchors.append(start + int(rng.integers(span)))
+        width = int(rng.integers(1, 7))
+        groups = 0
+        # Redraw the stopping threshold for each group and each selection.
+        while groups < rng.integers(1, 7):
+            selections = 0
+            while selections < rng.integers(1, 7):
+                anchor = int(rng.choice(anchors))
+                position = min(anchor + int(rng.integers(width + 1)), len(path) - 1)
+                order.append(path[position])
+                if len(order) == len(path):
+                    return order
+                selections += 1
+            groups += 1
+    return order
+
+
+def _levy_flight_order(matrix: np.ndarray, seed: int) -> list[int]:
+    rng = np.random.default_rng(seed)
+    remaining = set(range(len(matrix)))
+    current = int(rng.integers(len(matrix)))
+    order = [current]
+    remaining.remove(current)
+    ranks = np.arange(1, len(matrix), dtype=float)
+    cumulative = np.cumsum(1.0 / ranks**2)
+    while remaining:
+        candidates = np.fromiter(sorted(remaining), dtype=int)
+        distances = np.linalg.norm(matrix[candidates] - matrix[current], axis=1)
+        ranked = np.argsort(distances, kind="stable")
+        rank = int(np.searchsorted(cumulative, rng.random() * cumulative[len(candidates) - 1]))
+        current = int(candidates[ranked[min(rank, len(candidates) - 1)]])
         order.append(current)
         remaining.remove(current)
     return order
