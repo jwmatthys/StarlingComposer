@@ -1,0 +1,235 @@
+from collections import Counter, defaultdict
+
+import numpy as np
+
+from .features import feature_matrix
+from .models import Composition, Segment
+
+ALGORITHMS = (
+    "Feature sort",
+    "Nearest-neighbor walk",
+    "Markov transition",
+    "Similarity mashup",
+    "Cluster then shuffle",
+    "Random with constraints",
+    "Target-audio concatenative resynthesis",
+)
+
+
+def compose(
+    segments: list[Segment],
+    algorithm: str,
+    features: list[str],
+    *,
+    seed: int = 0,
+    reverse: bool = False,
+    target_segments: list[Segment] | None = None,
+    clusters: int = 6,
+    target_duration: float | None = None,
+    crossfade_ms: float = 40.0,
+) -> Composition:
+    if algorithm not in ALGORITHMS:
+        raise ValueError(f"Unknown algorithm: {algorithm}")
+    if not segments:
+        raise ValueError("No source segments supplied")
+    matrix = _standardize(feature_matrix(segments, features))
+    target_matrix = None
+    if target_segments:
+        target_matrix = _standardize_against(
+            feature_matrix(target_segments, features), feature_matrix(segments, features)
+        )
+
+    if algorithm == "Feature sort":
+        primary = feature_matrix(segments, [features[0]])[:, 0]
+        order = list(np.argsort(primary)[:: -1 if reverse else 1])
+    elif algorithm == "Nearest-neighbor walk":
+        order = _nearest_neighbor_walk(matrix, seed)
+    elif algorithm == "Markov transition":
+        order = _markov_order(matrix, clusters, seed)
+    elif algorithm == "Similarity mashup":
+        order = _similarity_mashup_order(matrix)
+    elif algorithm == "Cluster then shuffle":
+        order = _cluster_shuffle_order(matrix, clusters, seed)
+    elif algorithm == "Random with constraints":
+        order = _constrained_random_order(segments, seed)
+    else:
+        if target_matrix is None:
+            raise ValueError("Target resynthesis requires a target audio file")
+        order = _closest_order(matrix, target_matrix, allow_reuse=True)
+    if target_duration is not None:
+        if target_duration <= 0:
+            raise ValueError("Target duration must be positive")
+        order = _fit_order_to_duration(
+            order, segments, target_duration, crossfade_ms
+        )
+    return Composition(
+        tuple(segments[index] for index in order),
+        seed,
+        algorithm,
+        crossfade_ms,
+    )
+
+
+def _fit_order_to_duration(
+    order: list[int],
+    segments: list[Segment],
+    target_duration: float,
+    crossfade_ms: float,
+) -> list[int]:
+    if not order:
+        return order
+    overlap = crossfade_ms / 1000
+    fitted: list[int] = []
+    duration = 0.0
+    position = 0
+    while duration < target_duration:
+        index = order[position % len(order)]
+        addition = segments[index].duration
+        if fitted:
+            addition -= min(
+                overlap,
+                segments[index].duration,
+                segments[fitted[-1]].duration,
+            )
+        next_duration = duration + addition
+        if fitted and abs(next_duration - target_duration) > abs(
+            duration - target_duration
+        ):
+            break
+        fitted.append(index)
+        duration = next_duration
+        position += 1
+        if position > len(order) * 10_000:
+            raise ValueError("Target duration cannot be reached with these segments")
+    return fitted
+
+
+def _standardize(matrix: np.ndarray) -> np.ndarray:
+    scale = np.nanstd(matrix, axis=0)
+    scale[scale < 1e-9] = 1.0
+    result = (matrix - np.nanmean(matrix, axis=0)) / scale
+    return np.nan_to_num(result)
+
+
+def _standardize_against(matrix: np.ndarray, reference: np.ndarray) -> np.ndarray:
+    scale = np.nanstd(reference, axis=0)
+    scale[scale < 1e-9] = 1.0
+    return np.nan_to_num((matrix - np.nanmean(reference, axis=0)) / scale)
+
+
+def _nearest_neighbor_walk(matrix: np.ndarray, seed: int) -> list[int]:
+    rng = np.random.default_rng(seed)
+    remaining = set(range(len(matrix)))
+    current = int(rng.integers(len(matrix)))
+    order = [current]
+    remaining.remove(current)
+    while remaining:
+        candidates = np.fromiter(sorted(remaining), dtype=int)
+        distances = np.linalg.norm(matrix[candidates] - matrix[current], axis=1)
+        current = int(candidates[int(np.argmin(distances))])
+        order.append(current)
+        remaining.remove(current)
+    return order
+
+
+def _similarity_mashup_order(matrix: np.ndarray) -> list[int]:
+    if len(matrix) == 1:
+        return [0]
+    order: list[int] = []
+    for index, vector in enumerate(matrix):
+        distances = np.linalg.norm(matrix - vector, axis=1)
+        distances[index] = np.inf
+        order.extend((index, int(np.argmin(distances))))
+    return order
+
+
+def _closest_order(
+    source: np.ndarray, target: np.ndarray, *, allow_reuse: bool
+) -> list[int]:
+    order: list[int] = []
+    for target_vector in target:
+        distances = np.linalg.norm(source - target_vector, axis=1)
+        if not allow_reuse and order:
+            distances[np.asarray(order, dtype=int)] = np.inf
+        order.append(int(np.argmin(distances)))
+    return order
+
+
+def _kmeans(matrix: np.ndarray, count: int, rng: np.random.Generator) -> np.ndarray:
+    count = max(1, min(count, len(matrix)))
+    centers = matrix[rng.choice(len(matrix), size=count, replace=False)].copy()
+    labels = np.full(len(matrix), -1, dtype=int)
+    for _ in range(50):
+        distances = np.linalg.norm(matrix[:, None, :] - centers[None, :, :], axis=2)
+        next_labels = np.argmin(distances, axis=1)
+        if np.array_equal(next_labels, labels):
+            break
+        labels = next_labels
+        for cluster in range(count):
+            members = matrix[labels == cluster]
+            if len(members):
+                centers[cluster] = np.mean(members, axis=0)
+    return labels
+
+
+def _cluster_shuffle_order(matrix: np.ndarray, clusters: int, seed: int) -> list[int]:
+    rng = np.random.default_rng(seed)
+    labels = _kmeans(matrix, clusters, rng)
+    buckets: list[list[int]] = []
+    for label in sorted(set(labels.tolist())):
+        bucket = np.flatnonzero(labels == label).tolist()
+        rng.shuffle(bucket)
+        buckets.append(bucket)
+    rng.shuffle(buckets)
+    return [item for bucket in buckets for item in bucket]
+
+
+def _markov_order(matrix: np.ndarray, clusters: int, seed: int) -> list[int]:
+    rng = np.random.default_rng(seed)
+    labels = _kmeans(matrix, clusters, rng)
+    transitions: dict[int, Counter[int]] = defaultdict(Counter)
+    members: dict[int, list[int]] = defaultdict(list)
+    for index, label in enumerate(labels):
+        members[int(label)].append(index)
+        if index + 1 < len(labels):
+            transitions[int(label)][int(labels[index + 1])] += 1
+
+    remaining = set(range(len(matrix)))
+    state = int(rng.choice(list(members)))
+    order: list[int] = []
+    while remaining:
+        choices = [index for index in members[state] if index in remaining]
+        if not choices:
+            choices = list(sorted(remaining))
+        index = int(rng.choice(choices))
+        order.append(index)
+        remaining.remove(index)
+        next_states = transitions.get(state)
+        if next_states:
+            states = np.asarray(list(next_states))
+            weights = np.asarray(list(next_states.values()), dtype=float)
+            state = int(rng.choice(states, p=weights / weights.sum()))
+        else:
+            state = int(rng.choice(list(members)))
+    return order
+
+
+def _constrained_random_order(segments: list[Segment], seed: int) -> list[int]:
+    rng = np.random.default_rng(seed)
+    result: list[int] = []
+    remaining = list(range(len(segments)))
+    while remaining:
+        preferred = [
+            index
+            for index in remaining
+            if not result
+            or (
+                segments[index].source != segments[result[-1]].source
+                or abs(segments[index].index - segments[result[-1]].index) > 1
+            )
+        ]
+        choices = preferred or remaining
+        selected = int(rng.choice(choices))
+        result.append(selected)
+        remaining.remove(selected)
+    return result
