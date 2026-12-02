@@ -42,6 +42,7 @@ def build_and_export(
     clusters: int | tuple[int, int] = 6,
     write_manifest: bool = True,
     target_duration: float | None = None,
+    limit_rms_jumps: bool = False,
 ) -> tuple[Composition, Path]:
     composition = compose(
         segments,
@@ -53,6 +54,7 @@ def build_and_export(
         clusters=clusters,
         target_duration=target_duration,
         crossfade_ms=crossfade_ms,
+        limit_rms_jumps=limit_rms_jumps,
     )
     output = export_composition(
         composition, output_path, crossfade_ms, manifest=write_manifest

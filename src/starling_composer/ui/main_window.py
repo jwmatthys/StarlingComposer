@@ -108,6 +108,7 @@ class RenderWorker(QRunnable):
         crossfade_ms: float,
         clusters: int | tuple[int, int],
         target_duration: float | None,
+        limit_rms_jumps: bool,
     ) -> None:
         super().__init__()
         self.signals = WorkerSignals()
@@ -125,6 +126,7 @@ class RenderWorker(QRunnable):
             "clusters": clusters,
             "write_manifest": False,
             "target_duration": target_duration,
+            "limit_rms_jumps": limit_rms_jumps,
         }
 
     @Slot()
@@ -325,6 +327,11 @@ class MainWindow(QMainWindow):
         )
         self.sort_feature_combo = QComboBox()
         self.reverse_check = QCheckBox("Reverse sort direction")
+        self.limit_rms_check = QCheckBox("Limit loudness jumps")
+        self.limit_rms_check.setToolTip(
+            "Limit consecutive segments to a 6 dB RMS difference. Requires RMS energy "
+            "analysis; if no different segment is compatible, the current segment repeats."
+        )
         self.target_group = QGroupBox("Target audio")
         target_layout = QHBoxLayout(self.target_group)
         self.target_input = QLineEdit()
@@ -355,6 +362,7 @@ class MainWindow(QMainWindow):
         form.addRow("Crossfade:", self.crossfade_spin)
         form.addRow("Target length:", self.target_duration_input)
         form.addRow("", self.reverse_check)
+        form.addRow("", self.limit_rms_check)
         form.addRow(render_actions)
         outer.addLayout(form, 1)
 
@@ -403,6 +411,12 @@ class MainWindow(QMainWindow):
             "Controls the shortest permitted segment." if is_subphrase else ""
         )
         self.reverse_check.setEnabled(self.algorithm_combo.currentText() == "Feature sort")
+        rms_available = bool(self.segments) and all(
+            "RMS energy" in segment.features for segment in self.segments
+        )
+        if not rms_available:
+            self.limit_rms_check.setChecked(False)
+        self.limit_rms_check.setEnabled(rms_available and not self._busy)
         self.sort_feature_combo.setEnabled(
             self.algorithm_combo.currentText() == "Feature sort"
         )
@@ -516,6 +530,7 @@ class MainWindow(QMainWindow):
             self.crossfade_spin.value(),
             (self.cluster_min_spin.value(), self.cluster_max_spin.value()),
             target_duration,
+            self.limit_rms_check.isChecked(),
         )
         self._track_worker(worker)
         worker.signals.started.connect(lambda message: self.status.setText(message))

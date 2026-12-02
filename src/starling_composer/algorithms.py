@@ -1,4 +1,6 @@
 from collections import Counter, defaultdict
+from collections.abc import Callable
+from functools import partial
 
 import numpy as np
 
@@ -29,6 +31,7 @@ def compose(
     clusters: int | tuple[int, int] = 6,
     target_duration: float | None = None,
     crossfade_ms: float = 40.0,
+    limit_rms_jumps: bool = False,
 ) -> Composition:
     if algorithm not in ALGORITHMS:
         raise ValueError(f"Unknown algorithm: {algorithm}")
@@ -62,12 +65,31 @@ def compose(
         if target_matrix is None:
             raise ValueError("Target resynthesis requires a target audio file")
         order = _closest_order(matrix, target_matrix, allow_reuse=True)
+    select_transition = None
+    if limit_rms_jumps:
+        rms_values = []
+        for segment in segments:
+            rms = segment.features.get("RMS energy")
+            if rms is None or np.size(rms) != 1:
+                raise ValueError("RMS energy must be analyzed for every source segment")
+            value = float(np.ravel(rms)[0])
+            if not np.isfinite(value) or value < 0:
+                raise ValueError("RMS energy values must be finite and nonnegative")
+            rms_values.append(value)
+        rms_array = np.asarray(rms_values)
+        select_transition = partial(_limit_rms_transition, rms=rms_array, matrix=matrix)
+
     if target_duration is not None:
         if target_duration <= 0:
             raise ValueError("Target duration must be positive")
         order = _fit_order_to_duration(
-            order, segments, target_duration, crossfade_ms
+            order, segments, target_duration, crossfade_ms, select_transition
         )
+    elif select_transition is not None:
+        constrained: list[int] = []
+        for index in order:
+            constrained.append(select_transition(index, constrained[-1] if constrained else None))
+        order = constrained
     return Composition(
         tuple(segments[index] for index in order),
         seed,
@@ -92,6 +114,7 @@ def _fit_order_to_duration(
     segments: list[Segment],
     target_duration: float,
     crossfade_ms: float,
+    select_transition: Callable[[int, int | None], int] | None = None,
 ) -> list[int]:
     if not order:
         return order
@@ -101,6 +124,8 @@ def _fit_order_to_duration(
     position = 0
     while duration < target_duration:
         index = order[position % len(order)]
+        if select_transition is not None:
+            index = select_transition(index, fitted[-1] if fitted else None)
         addition = segments[index].duration
         if fitted:
             addition -= min(
@@ -119,6 +144,23 @@ def _fit_order_to_duration(
         if position > len(order) * 10_000:
             raise ValueError("Target duration cannot be reached with these segments")
     return fitted
+
+
+def _limit_rms_transition(
+    index: int, previous: int | None, rms: np.ndarray, matrix: np.ndarray
+) -> int:
+    if previous is None:
+        return index
+    ratio = 10 ** (6 / 20)
+    compatible = (rms <= rms[previous] * ratio) & (rms * ratio >= rms[previous])
+    if compatible[index]:
+        return index
+    compatible[previous] = False
+    candidates = np.flatnonzero(compatible)
+    if not len(candidates):
+        return previous
+    distances = np.linalg.norm(matrix[candidates] - matrix[index], axis=1)
+    return int(candidates[np.argmin(distances)])
 
 
 def _standardize(matrix: np.ndarray) -> np.ndarray:

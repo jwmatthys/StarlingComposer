@@ -106,3 +106,56 @@ def test_render_uses_selected_cluster_range(
     assert counts == [5]
     assert window.rendered_path is not None
     assert window.rendered_path.is_file()
+
+
+def test_loudness_limit_requires_source_rms_and_resets_after_reanalysis(
+    window: MainWindow,
+) -> None:
+    assert not window.limit_rms_check.isEnabled()
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("x.wav"), {
+        "RMS energy": np.asarray([0.1]),
+        "Spectral centroid": np.asarray([1.0]),
+    })
+    window._analysis_finished(([segment], None))
+    assert window.limit_rms_check.isEnabled()
+    window.limit_rms_check.setChecked(True)
+    rms_feature = next(
+        check for check in window.composition_feature_checks if check.text() == "RMS energy"
+    )
+    rms_feature.setChecked(False)
+    assert window.limit_rms_check.isEnabled()
+    window._set_busy(True, "Working")
+    assert not window.limit_rms_check.isEnabled()
+    assert window.limit_rms_check.isChecked()
+    window._set_busy(False, "Ready")
+    segment.features.pop("RMS energy")
+    window._analysis_finished(([segment], None))
+    assert not window.limit_rms_check.isEnabled()
+    assert not window.limit_rms_check.isChecked()
+
+
+def test_render_applies_loudness_limit_without_using_rms_for_sort(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    segments = [
+        Segment(i, 0, 100, np.full(100, 0.1), 1000, Path("x.wav"), {
+            "RMS energy": np.asarray([rms]),
+            "Spectral centroid": np.asarray([i]),
+        })
+        for i, rms in enumerate((0.1, 0.8))
+    ]
+    window._analysis_finished((segments, None))
+    for check in window.composition_feature_checks:
+        check.setChecked(check.text() == "Spectral centroid")
+    window.limit_rms_check.setChecked(True)
+    result = []
+    original = window._render_finished
+
+    def capture_result(value: object) -> None:
+        result.append(value)
+        original(value)
+
+    monkeypatch.setattr(window, "_render_finished", capture_result)
+    monkeypatch.setattr(window.pool, "start", lambda worker: worker.run())
+    window._start_render()
+    assert [segment.index for segment in result[0][0].segments] == [0, 0]

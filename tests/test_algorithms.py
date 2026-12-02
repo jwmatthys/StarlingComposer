@@ -237,3 +237,83 @@ def test_similarity_mashup_ignores_target_audio() -> None:
         target_segments=list(reversed(source)),
     )
     assert normal.segments == with_target.segments
+
+
+@pytest.mark.parametrize("algorithm", ALGORITHMS)
+@pytest.mark.parametrize("target_duration", [None, 12.0])
+def test_rms_limit_applies_to_all_algorithms_and_repetitions(
+    algorithm: str, target_duration: float | None
+) -> None:
+    segments = make_segments(4)
+    for segment, rms in zip(segments, (0.1, 0.15, 0.4, 0.7), strict=True):
+        segment.features["RMS energy"] = np.asarray([rms])
+    composition = compose(
+        segments,
+        algorithm,
+        ["Level"],
+        seed=7,
+        target_segments=segments if "Target" in algorithm else None,
+        target_duration=target_duration,
+        crossfade_ms=0,
+        limit_rms_jumps=True,
+    )
+    if target_duration is not None:
+        assert composition.duration == target_duration
+    for previous, current in zip(composition.segments, composition.segments[1:], strict=False):
+        a = previous.features["RMS energy"][0]
+        b = current.features["RMS energy"][0]
+        assert max(a, b) <= min(a, b) * 10 ** (6 / 20)
+
+
+def test_rms_limit_uses_compatible_alternatives_and_repeats_when_isolated() -> None:
+    segments = make_segments(3)
+    for segment, rms in zip(segments, (0.1, 0.15, 0.8), strict=True):
+        segment.features["RMS energy"] = np.asarray([rms])
+    composition = compose(segments, "Feature sort", ["Level"], limit_rms_jumps=True)
+    assert [segment.index for segment in composition.segments] == [0, 1, 0]
+    segments[1].features["RMS energy"] = np.asarray([0.8])
+    composition = compose(segments, "Feature sort", ["Level"], limit_rms_jumps=True)
+    assert [segment.index for segment in composition.segments] == [0, 0, 0]
+    assert [segment.index for segment in compose(segments, "Feature sort", ["Level"]).segments] == [
+        0, 1, 2
+    ]
+
+
+def test_rms_limit_handles_silence_and_exact_threshold() -> None:
+    segments = make_segments(4)
+    for segment, rms in zip(segments, (0.0, 0.0, 0.1, 0.1 * 10 ** (6 / 20)), strict=True):
+        segment.features["RMS energy"] = np.asarray([rms])
+    silent = compose(segments, "Feature sort", ["Level"], limit_rms_jumps=True)
+    assert [segment.index for segment in silent.segments] == [0, 1, 0, 1]
+    loud = compose(segments[2:], "Feature sort", ["Level"], limit_rms_jumps=True)
+    assert [segment.index for segment in loud.segments] == [2, 3]
+    segments[3].features["RMS energy"] = np.asarray([0.2])
+    loud = compose(segments[2:], "Feature sort", ["Level"], limit_rms_jumps=True)
+    assert [segment.index for segment in loud.segments] == [2, 2]
+
+
+def test_rms_limit_rechecks_loop_and_fits_using_replacement_duration() -> None:
+    segments = make_segments(3)
+    for segment, rms, length in zip(segments, (0.1, 0.18, 0.32), (100, 200, 300), strict=True):
+        segment.features["RMS energy"] = np.asarray([rms])
+        segment.samples = np.zeros(length)
+    composition = compose(
+        segments,
+        "Feature sort",
+        ["Level"],
+        target_duration=10.0,
+        crossfade_ms=0,
+        limit_rms_jumps=True,
+    )
+    assert [segment.index for segment in composition.segments] == [0, 1, 2, 1, 1]
+    assert composition.duration == 10.0
+
+
+@pytest.mark.parametrize("rms", [None, np.asarray([]), np.asarray([-1]), np.asarray([np.nan])])
+def test_rms_limit_rejects_missing_or_invalid_analysis(rms: np.ndarray | None) -> None:
+    segments = make_segments(2)
+    segments[0].features["RMS energy"] = np.asarray([0.1])
+    if rms is not None:
+        segments[1].features["RMS energy"] = rms
+    with pytest.raises(ValueError, match="RMS energy"):
+        compose(segments, "Feature sort", ["Level"], limit_rms_jumps=True)

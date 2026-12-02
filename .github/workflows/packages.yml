@@ -16,15 +16,16 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           architecture: x64
       - name: Install Linux runtime libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libfontconfig1 libx11-xcb1 \
+          sudo apt-get install -y libegl1 libgl1 libglib2.0-0 libfontconfig1 libpulse0 \
+            libva-drm2 libva2 libx11-xcb1 libxrandr2 libxcb-shape0 \
             libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
             libxcb-render-util0 libxcb-xkb1 libxkbcommon-x11-0
       - name: Install build dependencies
@@ -68,8 +69,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           architecture: x64
@@ -107,8 +108,8 @@ jobs:
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           architecture: arm64
@@ -139,7 +140,7 @@ jobs:
   source:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Archive corresponding source
         run: git archive --format=tar.gz --output=StarlingComposer-source.tar.gz HEAD
       - uses: actions/upload-artifact@v4

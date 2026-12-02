@@ -19,6 +19,11 @@ Minimum, maximum, and fixed segment lengths are entered in milliseconds. Maximum
 defaults to 1000 ms and applies to every segmentation mode. Optionally, set a target
 composition length such as `2:30`; the selected algorithm will repeat or trim its segment
 order to approximate that rendered duration.
+Select **Limit loudness jumps** to keep consecutive segments within 6 dB of RMS energy.
+This requires RMS energy to be analyzed from the source, but it does not need to be selected
+as a recomposition feature. The algorithm chooses a compatible alternative when necessary,
+or repeats the current segment if no different segment is compatible. RMS is an approximation
+of loudness, not a perceptual loudness measurement.
 For cluster-based recomposition, set an inclusive minimum and maximum cluster count;
 the seed chooses a count in that range for each render. The defaults are 6 and 10.
 
