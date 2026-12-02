@@ -63,8 +63,8 @@ with tempfile.TemporaryDirectory(prefix="linux-package-", dir=build) as temp:
     (control / "control").write_text(
         f"Package: starlingcomposer\nVersion: {app_version}\nArchitecture: amd64\n"
         "Maintainer: Starling Composer contributors <noreply@github.com>\n"
-        f"Depends: libc6 (>= {libc_version}), libglib2.0-0, libgl1, libfontconfig1, libx11-6, "
-        "libx11-xcb1, libxcb1, libxcb-cursor0, libxcb-icccm4, libxcb-image0, "
+        f"Depends: libc6 (>= {libc_version}), libglib2.0-0, libegl1, libgl1, libfontconfig1, "
+        "libx11-6, libx11-xcb1, libxcb1, libxcb-cursor0, libxcb-icccm4, libxcb-image0, "
         "libxcb-keysyms1, libxcb-render-util0, libxcb-xkb1, libxkbcommon0, "
         "libxkbcommon-x11-0\n"
         "Section: sound\nPriority: optional\n"
