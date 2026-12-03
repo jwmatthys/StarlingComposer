@@ -85,7 +85,8 @@ Signing and notarization require the corresponding developer credentials.
 ### Building locally
 
 Build on the target operating system with Python 3.11 and the platform's packaging
-tools. Linux and macOS builds require `strip` to reduce bundled binary sizes. On Linux,
+tools. macOS builds require `strip` to reduce bundled binary sizes. Linux builds do
+not strip bundled binaries because this can corrupt some shared libraries. On Linux,
 install `dpkg-deb` and `appimagetool`, then:
 
 ```bash

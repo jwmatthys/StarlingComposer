@@ -3,9 +3,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-strip_binaries = sys.platform in {"linux", "darwin"}
+strip_binaries = sys.platform == "darwin"
 if strip_binaries and shutil.which("strip") is None:
-    raise RuntimeError("Building on Linux or macOS requires the strip tool")
+    raise RuntimeError("Building on macOS requires the strip tool")
 
 root = Path(__file__).resolve().parents[1]
 work = root / "build" / "pyinstaller"
