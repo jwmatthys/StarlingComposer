@@ -69,7 +69,8 @@ AppImage and Debian packages, a Windows x64 installer, and an Apple Silicon macO
 disk image. After pushing these changes, open the repository's **Actions** tab,
 select the workflow and a completed run, and download the desired artifact. You can
 also start a build using **Run workflow**. The matching source archive is a separate
-artifact.
+artifact. Pushing a git tag creates a GitHub release containing all four packages
+and the matching source archive after the builds succeed.
 
 - Linux: make the AppImage executable and run it, or install the `.deb` with
   `sudo apt install ./starlingcomposer_*.deb`. AppImages normally require FUSE; use
