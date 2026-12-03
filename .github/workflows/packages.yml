@@ -130,7 +130,7 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/starlingcomposer-dmg" \
             "build/packages/StarlingComposer-${version}-macos-arm64.dmg"
           "$RUNNER_TEMP/starlingcomposer-dmg/Starling Composer.app/Contents/MacOS/StarlingComposer" --packaging-smoke-test
-          hdiutil detach "$RUNNER_TEMP/starlingcomposer-dmg"
+          hdiutil detach "$RUNNER_TEMP/starlingcomposer-dmg" || hdiutil detach -force "$RUNNER_TEMP/starlingcomposer-dmg"
       - uses: actions/upload-artifact@v4
         with:
           name: StarlingComposer-macos-arm64
