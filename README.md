@@ -53,8 +53,8 @@ complete utterances.
 - Similarity clump walk
 - Lévy flight
 - Markov transition
-- Similarity mashup: walks through each source segment and follows it with the most
-  similar different source segment. Segments may be reused.
+- Similarity mashup: replaces each source segment with the most similar different
+  source segment, following the original order. Segments may be reused.
 - Cluster then shuffle
 - Random with constraints
 - Target-audio concatenative resynthesis
@@ -85,7 +85,8 @@ Signing and notarization require the corresponding developer credentials.
 ### Building locally
 
 Build on the target operating system with Python 3.11 and the platform's packaging
-tools. On Linux, install `dpkg-deb` and `appimagetool`, then:
+tools. Linux and macOS builds require `strip` to reduce bundled binary sizes. On Linux,
+install `dpkg-deb` and `appimagetool`, then:
 
 ```bash
 python -m pip install ".[packaging]"

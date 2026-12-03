@@ -59,11 +59,12 @@ range. The count is capped at the number of source segments.
 ## Similarity mashup
 
 Uses only the source audio. It walks through every source segment in its original order
-and follows each one with the nearest different segment in the selected feature space.
-The matching segments may be reused.
+and replaces it with the nearest different segment in the selected feature space.
+The matching segments may be reused. If there is only one source segment, it is used.
 
-Use this method to create echo-like or doubled phrases in which each original fragment
-is immediately answered by related material. It does not use a target audio file.
+Use this method to recreate the source's sequence of acoustic features using similar
+material from the same file. It does not use a target audio file. Because matching
+segments can have different lengths, the output duration can differ from the source.
 
 ## Cluster then shuffle
 

@@ -1,6 +1,11 @@
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+strip_binaries = sys.platform in {"linux", "darwin"}
+if strip_binaries and shutil.which("strip") is None:
+    raise RuntimeError("Building on Linux or macOS requires the strip tool")
 
 root = Path(__file__).resolve().parents[1]
 work = root / "build" / "pyinstaller"
@@ -12,6 +17,7 @@ subprocess.run(
         "PyInstaller",
         "--noconfirm",
         "--windowed",
+        *(["--strip"] if strip_binaries else []),
         "--name",
         "StarlingComposer",
         "--paths",

@@ -210,12 +210,17 @@ def test_target_duration_accepts_minutes_and_seconds() -> None:
     assert parse_duration("") is None
 
 
-def test_similarity_mashup_pairs_each_source_with_its_nearest_other_segment() -> None:
-    segments = make_segments()
+def test_similarity_mashup_replaces_each_source_with_its_nearest_other_segment() -> None:
+    segments = make_segments(4)
+    for segment, value, other in zip(
+        segments, (0, 1, 1.1, 10), (0, 3, 10, 10.1), strict=True
+    ):
+        segment.features["Level"] = np.asarray([value])
+        segment.features["Other"] = np.asarray([other])
     composition = compose(segments, "Similarity mashup", ["Level"], seed=99)
     order = [segment.index for segment in composition.segments]
-    assert order[::2] == list(range(len(segments)))
-    for source, match in zip(order[::2], order[1::2], strict=True):
+    assert order == [1, 2, 1, 2]
+    for source, match in enumerate(order):
         assert match != source
         source_value = segments[source].features["Level"][0]
         match_distance = abs(segments[match].features["Level"][0] - source_value)
@@ -224,6 +229,14 @@ def test_similarity_mashup_pairs_each_source_with_its_nearest_other_segment() ->
             for index, segment in enumerate(segments)
             if index != source
         )
+    by_other = compose(segments, "Similarity mashup", ["Other"])
+    assert [segment.index for segment in by_other.segments] == [1, 0, 3, 2]
+
+
+def test_similarity_mashup_handles_single_segment() -> None:
+    segments = make_segments(1)
+    composition = compose(segments, "Similarity mashup", ["Level"])
+    assert composition.segments == tuple(segments)
 
 
 def test_similarity_mashup_ignores_target_audio() -> None:

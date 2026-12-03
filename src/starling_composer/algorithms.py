@@ -246,7 +246,7 @@ def _similarity_mashup_order(matrix: np.ndarray) -> list[int]:
     for index, vector in enumerate(matrix):
         distances = np.linalg.norm(matrix - vector, axis=1)
         distances[index] = np.inf
-        order.extend((index, int(np.argmin(distances))))
+        order.append(int(np.argmin(distances)))
     return order
 
 
