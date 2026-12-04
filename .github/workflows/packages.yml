@@ -118,6 +118,9 @@ jobs:
       - name: Freeze and test the application
         run: |
           python packaging/freeze.py
+          icon=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' build/frozen/StarlingComposer.app/Contents/Info.plist)
+          test "$icon" = "starlingcomposer.icns"
+          test -s "build/frozen/StarlingComposer.app/Contents/Resources/$icon"
           build/frozen/StarlingComposer.app/Contents/MacOS/StarlingComposer --packaging-smoke-test
       - name: Build and test the disk image
         run: |

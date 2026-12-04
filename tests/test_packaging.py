@@ -29,6 +29,49 @@ def test_freeze_strips_supported_platforms(
     assert ("--strip" in run.call_args.args[0]) is uses_strip
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_freeze_uses_macos_icon_only_on_macos(
+    monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    run = Mock()
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr("shutil.which", lambda _: "/usr/bin/strip")
+    monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
+    monkeypatch.setattr(subprocess, "run", run)
+
+    runpy.run_path(str(FREEZE_SCRIPT))
+
+    command = run.call_args.args[0]
+    if platform == "darwin":
+        icon = command[command.index("--icon") + 1]
+        assert icon.endswith("starlingcomposer.icns")
+        assert run.call_args_list[0].args[0][1:] == [
+            str(FREEZE_SCRIPT.parent / "build_macos_icon.py"),
+            icon,
+        ]
+    else:
+        assert "--icon" not in command
+        assert run.call_count == 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="requires macOS iconutil")
+def test_macos_icon_uses_linux_svg(tmp_path: Path) -> None:
+    from PySide6.QtGui import QImage
+
+    icon = tmp_path / "starlingcomposer.icns"
+    subprocess.run(
+        [sys.executable, str(FREEZE_SCRIPT.parent / "build_macos_icon.py"), str(icon)],
+        check=True,
+    )
+    iconset = tmp_path / "extracted.iconset"
+    subprocess.run(["iconutil", "-c", "iconset", str(icon), "-o", str(iconset)], check=True)
+    image = QImage(str(iconset / "icon_512x512@2x.png"))
+    assert (image.width(), image.height()) == (1024, 1024)
+    assert image.pixelColor(0, 0).alpha() == 0
+    assert image.pixelColor(512, 512).name() == "#72d8ce"
+    assert image.pixelColor(128, 128).name() == "#22364d"
+
+
 def test_freeze_reports_missing_strip(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr("shutil.which", lambda _: None)

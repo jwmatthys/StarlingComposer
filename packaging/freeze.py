@@ -10,6 +10,15 @@ if strip_binaries and shutil.which("strip") is None:
 root = Path(__file__).resolve().parents[1]
 work = root / "build" / "pyinstaller"
 work.mkdir(parents=True, exist_ok=True)
+icon_args = []
+if sys.platform == "darwin":
+    icon = work / "starlingcomposer.icns"
+    subprocess.run(
+        [sys.executable, str(root / "packaging" / "build_macos_icon.py"), str(icon)],
+        check=True,
+        cwd=root,
+    )
+    icon_args = ["--icon", str(icon)]
 subprocess.run(
     [
         sys.executable,
@@ -18,6 +27,7 @@ subprocess.run(
         "--noconfirm",
         "--windowed",
         *(["--strip"] if strip_binaries else []),
+        *icon_args,
         "--name",
         "StarlingComposer",
         "--paths",

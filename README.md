@@ -87,7 +87,8 @@ Signing and notarization require the corresponding developer credentials.
 
 Build on the target operating system with Python 3.11 and the platform's packaging
 tools. macOS builds require `strip` to reduce bundled binary sizes. Linux builds do
-not strip bundled binaries because this can corrupt some shared libraries. On Linux,
+not strip bundled binaries because this can corrupt some shared libraries. macOS builds
+also use `iconutil` to convert the shared Linux SVG icon into an app icon. On Linux,
 install `dpkg-deb` and `appimagetool`, then:
 
 ```bash
