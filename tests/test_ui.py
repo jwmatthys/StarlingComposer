@@ -4,7 +4,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QRect
+from PySide6.QtWidgets import QApplication, QProxyStyle, QStyle, QStyleFactory
 
 from starling_composer import algorithms
 from starling_composer.models import Segment
@@ -157,6 +158,12 @@ def test_render_uses_selected_cluster_range(
     assert counts == [5]
     assert window.rendered_path is not None
     assert window.rendered_path.is_file()
+    assert not window.render_button.isEnabled()
+    window.seed_spin.setValue(1)
+    assert window.render_button.isEnabled()
+    window._start_render()
+    assert len(counts) == 2
+    assert not window.render_button.isEnabled()
 
 
 def test_loudness_limit_requires_source_rms_and_resets_after_reanalysis(
@@ -223,19 +230,24 @@ def test_render_button_marks_changed_options_and_files(window: MainWindow) -> No
         "RMS energy": np.asarray([0.1]),
     })
     window._analysis_finished(([segment], None))
+    assert window.render_button.isEnabled()
     window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
                              Path("render.wav")))
     assert window.render_button.text() == "Render composition"
     assert not window.render_button.accented
+    assert not window.render_button.isEnabled()
     window.crossfade_spin.setValue(100)
     assert window.render_button.text() == "Re-render composition"
     assert window.render_button.accented
+    assert window.render_button.isEnabled()
     QApplication.processEvents()
     assert window.render_button.geometry() == initial_geometry
     window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
                              Path("render.wav")))
+    assert not window.render_button.isEnabled()
     window.target_input.setText("target.wav")
     assert window.render_button.text() == "Re-render composition"
+    assert window.render_button.isEnabled()
 
 
 def test_render_button_keeps_native_shape_and_size_when_accented(window: MainWindow) -> None:
@@ -260,6 +272,31 @@ def test_render_button_keeps_native_shape_and_size_when_accented(window: MainWin
         accented.pixelColor(x, y).blue() > accented.pixelColor(x, y).red()
     )
     assert accented.pixelColor(0, 0) == normal.pixelColor(0, 0)
+
+
+def test_accented_button_uses_native_label_alignment(window: MainWindow) -> None:
+    class RecordingStyle(QProxyStyle):
+        def __init__(self) -> None:
+            super().__init__(QStyleFactory.create("Fusion"))
+            self.label_rects = []
+
+        def drawControl(self, element, option, painter, widget=None) -> None:
+            if element == QStyle.CE_PushButtonLabel and widget is window.render_button:
+                self.label_rects.append(QRect(option.rect))
+            super().drawControl(element, option, painter, widget)
+
+    style = RecordingStyle()
+    style.setParent(window.render_button)
+    window.render_button.setStyle(style)
+    window.render_button.setEnabled(True)
+    window.render_button.setText("Re-render composition")
+    window.render_button.grab()
+    assert style.label_rects
+    native_rect = style.label_rects[-1]
+    style.label_rects.clear()
+    window.render_button.set_accented(True)
+    window.render_button.grab()
+    assert style.label_rects[-1] == native_rect
 
 
 @pytest.mark.parametrize(
@@ -287,6 +324,7 @@ def test_recomposition_options_mark_render_stale(window: MainWindow, change) -> 
                              Path("render.wav")))
     change(window)
     assert window.render_button.text() == "Re-render composition"
+    assert window.render_button.isEnabled()
 
 
 def test_changes_during_render_keep_button_marked_stale(window: MainWindow) -> None:
@@ -299,6 +337,21 @@ def test_changes_during_render_keep_button_marked_stale(window: MainWindow) -> N
     window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
                              Path("render.wav")))
     assert window.render_button.text() == "Re-render composition"
+    assert window.render_button.isEnabled()
+
+
+def test_render_button_stays_disabled_during_work_after_options_change(window: MainWindow) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    window._analysis_finished(([segment], None))
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    window._set_busy(True, "Working")
+    window.seed_spin.setValue(42)
+    assert not window.render_button.isEnabled()
+    window._set_busy(False, "Ready")
+    assert window.render_button.isEnabled()
 
 
 def test_changing_source_requires_new_analysis(window: MainWindow) -> None:

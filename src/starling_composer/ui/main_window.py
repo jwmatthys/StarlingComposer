@@ -74,6 +74,7 @@ class RenderButton(QPushButton):
         painter = QPainter(self)
         painter.drawPixmap(0, 0, background)
         option.palette.setColor(QPalette.ButtonText, Qt.white)
+        option.rect = self.style().subElementRect(QStyle.SE_PushButtonContents, option, self)
         self.style().drawControl(QStyle.CE_PushButtonLabel, option, painter, self)
         painter.end()
 
@@ -230,6 +231,7 @@ class MainWindow(QMainWindow):
         self.rendered_path: Path | None = None
         self._composition_revision = 0
         self._render_revision: int | None = None
+        self._last_rendered_revision: int | None = None
         self._has_rendered = False
         self._source_revision = 0
         self._target_revision = 0
@@ -497,7 +499,11 @@ class MainWindow(QMainWindow):
         self.target_input.setStyleSheet(
             "border: 1px solid #b44;" if target_needed and not self.target_input.text() else ""
         )
-        self.render_button.setEnabled(bool(self.segments) and not self._busy)
+        self.render_button.setEnabled(
+            bool(self.segments)
+            and not self._busy
+            and self._last_rendered_revision != self._composition_revision
+        )
         self.play_button.setEnabled(self.rendered_path is not None and not self._busy)
         self.download_button.setEnabled(self.rendered_path is not None and not self._busy)
 
@@ -619,6 +625,9 @@ class MainWindow(QMainWindow):
         composition, output = result
         self.rendered_path = output
         self._has_rendered = True
+        self._last_rendered_revision = (
+            self._composition_revision if self._render_revision is None else self._render_revision
+        )
         if self._render_revision is None or self._render_revision == self._composition_revision:
             self.render_button.setText("Render composition")
             self.render_button.set_accented(False)
@@ -790,6 +799,7 @@ class MainWindow(QMainWindow):
         if self._has_rendered:
             self.render_button.setText("Re-render composition")
             self.render_button.set_accented(True)
+        self._sync_controls()
 
     def _track_worker(self, worker: QRunnable) -> None:
         self._workers.add(worker)
