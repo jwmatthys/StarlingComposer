@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..algorithms import ALGORITHMS
+from ..algorithms import ALGORITHM_DESCRIPTIONS, ALGORITHM_LABELS
 from ..features import FEATURE_DESCRIPTIONS, FEATURE_NAMES
 from ..models import Segment
 from ..pipeline import analyze, build_and_export
@@ -182,12 +182,26 @@ class MainWindow(QMainWindow):
         self._workers: set[QRunnable] = set()
         self._busy = False
         self.rendered_path: Path | None = None
+        self._composition_revision = 0
+        self._render_revision: int | None = None
+        self._source_revision = 0
+        self._target_revision = 0
         self._temp_directory: tempfile.TemporaryDirectory[str] | None = None
         self.player = QMediaPlayer(self)
         self.audio_output = QAudioOutput(self)
         self.player.setAudioOutput(self.audio_output)
         self.player.playbackStateChanged.connect(self._playback_state_changed)
         self._build_ui()
+        self.source_input.textChanged.connect(self._source_input_changed)
+        self.target_input.textChanged.connect(self._mark_composition_changed)
+        self.algorithm_combo.currentTextChanged.connect(self._mark_composition_changed)
+        self.sort_feature_combo.currentTextChanged.connect(self._mark_composition_changed)
+        for spin in (self.seed_spin, self.cluster_min_spin, self.cluster_max_spin,
+                     self.crossfade_spin):
+            spin.valueChanged.connect(self._mark_composition_changed)
+        self.target_duration_input.textChanged.connect(self._mark_composition_changed)
+        for check in (self.reverse_check, self.limit_rms_check, *self.composition_feature_checks):
+            check.toggled.connect(self._mark_composition_changed)
         self._sync_controls()
         self.resize(1050, self.minimumSizeHint().height())
 
@@ -285,7 +299,11 @@ class MainWindow(QMainWindow):
         outer = QHBoxLayout(group)
         form = QFormLayout()
         self.algorithm_combo = QComboBox()
-        self.algorithm_combo.addItems(ALGORITHMS)
+        for identifier, label in ALGORITHM_LABELS.items():
+            self.algorithm_combo.addItem(label, identifier)
+            self.algorithm_combo.setItemData(
+                self.algorithm_combo.count() - 1, ALGORITHM_DESCRIPTIONS[identifier], Qt.ToolTipRole
+            )
         self.algorithm_combo.currentTextChanged.connect(self._sync_controls)
         self.seed_spin = QSpinBox()
         self.seed_spin.setRange(0, 2_147_483_647)
@@ -322,7 +340,7 @@ class MainWindow(QMainWindow):
         self.target_duration_input = QLineEdit()
         self.target_duration_input.setPlaceholderText("Full composition, or m:ss (e.g. 2:30)")
         self.target_duration_input.setToolTip(
-            "Leave blank to use the composition's natural length. "
+            "Leave blank for the natural length (the target file length for target resynthesis). "
             "Otherwise enter minutes:seconds, such as 2:30."
         )
         self.sort_feature_combo = QComboBox()
@@ -354,7 +372,7 @@ class MainWindow(QMainWindow):
         render_actions.addWidget(self.render_button, 1)
         render_actions.addWidget(self.play_button)
         render_actions.addWidget(self.download_button)
-        form.addRow("Algorithm:", self.algorithm_combo)
+        form.addRow("Method:", self.algorithm_combo)
         form.addRow(self.target_group)
         form.addRow("Seed:", seed_row)
         form.addRow("Clusters:", self.cluster_controls)
@@ -401,6 +419,8 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _sync_controls(self, _text: str | None = None) -> None:
+        algorithm = self.algorithm_combo.currentData()
+        self.algorithm_combo.setToolTip(self.algorithm_combo.currentData(Qt.ToolTipRole))
         self.analyze_button.setEnabled(bool(self.source_input.text().strip()) and not self._busy)
         is_fixed = self.method_combo.currentText() == "Fixed duration"
         is_subphrase = self.method_combo.currentText() == "Speech subphrases"
@@ -410,22 +430,18 @@ class MainWindow(QMainWindow):
         self.min_duration.setToolTip(
             "Controls the shortest permitted segment." if is_subphrase else ""
         )
-        self.reverse_check.setEnabled(self.algorithm_combo.currentText() == "Feature sort")
+        self.reverse_check.setEnabled(algorithm == "Feature sort")
         rms_available = bool(self.segments) and all(
             "RMS energy" in segment.features for segment in self.segments
         )
         if not rms_available:
             self.limit_rms_check.setChecked(False)
         self.limit_rms_check.setEnabled(rms_available and not self._busy)
-        self.sort_feature_combo.setEnabled(
-            self.algorithm_combo.currentText() == "Feature sort"
-        )
+        self.sort_feature_combo.setEnabled(algorithm == "Feature sort")
         cluster_algorithms = {"Markov transition", "Cluster then shuffle"}
-        self.cluster_controls.setEnabled(self.algorithm_combo.currentText() in cluster_algorithms)
-        target_needed = self.algorithm_combo.currentText() == (
-            "Target-audio concatenative resynthesis"
-        )
-        target_algorithm = self.algorithm_combo.currentText() in TARGET_ALGORITHMS
+        self.cluster_controls.setEnabled(algorithm in cluster_algorithms)
+        target_needed = algorithm in TARGET_REQUIRED_ALGORITHMS
+        target_algorithm = algorithm in TARGET_ALGORITHMS
         self.target_group.setVisible(target_algorithm)
         self.analyze_target_button.setEnabled(
             bool(self.segments) and target_algorithm and not self._busy
@@ -472,16 +488,26 @@ class MainWindow(QMainWindow):
         )
         self._track_worker(worker)
         worker.signals.started.connect(lambda message: self.status.setText(message))
-        worker.signals.finished.connect(self._analysis_finished)
+        source_revision = self._source_revision
+        worker.signals.finished.connect(
+            lambda result: self._source_analysis_finished(result, source_revision)
+        )
         worker.signals.failed.connect(self._operation_failed)
         self._set_busy(True, "Starting analysis…")
         self.pool.start(worker)
+
+    def _source_analysis_finished(self, result: object, source_revision: int) -> None:
+        if source_revision != self._source_revision:
+            self._set_busy(False, "Source changed during analysis; analyze it again.")
+            return
+        self._analysis_finished(result)
 
     @Slot(object)
     def _analysis_finished(self, result: object) -> None:
         segments, target_segments = result
         self.segments = segments
         self.target_segments = target_segments
+        self._mark_composition_changed()
         durations = [segment.duration * 1000 for segment in segments]
         self.segment_summary.setText(
             f"Source segments: {len(segments)} · "
@@ -497,7 +523,7 @@ class MainWindow(QMainWindow):
         self._sync_controls()
 
     def _start_render(self) -> None:
-        algorithm = self.algorithm_combo.currentText()
+        algorithm = self.algorithm_combo.currentData()
         features = self._selected_composition_features()
         if not features:
             self._show_error("Select at least one analyzed feature for recomposition.")
@@ -506,7 +532,7 @@ class MainWindow(QMainWindow):
             sort_feature = self.sort_feature_combo.currentText()
             features = [sort_feature] + [name for name in features if name != sort_feature]
         if algorithm in TARGET_REQUIRED_ALGORITHMS and self.target_segments is None:
-            self._show_error("Analyze a target audio file to use this target-based algorithm.")
+            self._show_error("Analyze a target audio file to use Target Audio Imitation.")
             return
         try:
             target_duration = parse_duration(
@@ -536,6 +562,7 @@ class MainWindow(QMainWindow):
         worker.signals.started.connect(lambda message: self.status.setText(message))
         worker.signals.finished.connect(self._render_finished)
         worker.signals.failed.connect(self._operation_failed)
+        self._render_revision = self._composition_revision
         self._set_busy(True, "Starting render…")
         self.pool.start(worker)
 
@@ -543,6 +570,10 @@ class MainWindow(QMainWindow):
     def _render_finished(self, result: object) -> None:
         composition, output = result
         self.rendered_path = output
+        if self._render_revision is None or self._render_revision == self._composition_revision:
+            self.render_button.setText("Render composition")
+            self.render_button.setStyleSheet("")
+        self._render_revision = None
         self.player.setSource(QUrl.fromLocalFile(str(output)))
         self._set_busy(
             False,
@@ -576,14 +607,29 @@ class MainWindow(QMainWindow):
         )
         self._track_worker(worker)
         worker.signals.started.connect(lambda message: self.status.setText(message))
-        worker.signals.finished.connect(self._target_analysis_finished)
+        source_revision = self._source_revision
+        target_revision = self._target_revision
+        worker.signals.finished.connect(
+            lambda result: self._checked_target_analysis_finished(
+                result, source_revision, target_revision
+            )
+        )
         worker.signals.failed.connect(self._operation_failed)
         self._set_busy(True, "Starting target analysis…")
         self.pool.start(worker)
 
+    def _checked_target_analysis_finished(
+        self, result: object, source_revision: int, target_revision: int
+    ) -> None:
+        if source_revision != self._source_revision or target_revision != self._target_revision:
+            self._set_busy(False, "Audio changed during analysis; analyze the target again.")
+            return
+        self._target_analysis_finished(result)
+
     @Slot(object)
     def _target_analysis_finished(self, segments: object) -> None:
         self.target_segments = segments
+        self._mark_composition_changed()
         self._set_busy(
             False,
             f"Target ready: {len(self.target_segments)} segments analyzed.",
@@ -674,8 +720,26 @@ class MainWindow(QMainWindow):
 
     @Slot(str)
     def _target_input_changed(self, _text: str) -> None:
+        self._target_revision += 1
         self.target_segments = None
         self._sync_controls()
+
+    @Slot(str)
+    def _source_input_changed(self, _text: str) -> None:
+        self._source_revision += 1
+        self.segments = []
+        self.target_segments = None
+        self.segment_summary.setText("No source segments analyzed.")
+        self._mark_composition_changed()
+        self._sync_controls()
+
+    def _mark_composition_changed(self, *_args: object) -> None:
+        self._composition_revision += 1
+        self.render_button.setText("Re-render composition")
+        self.render_button.setStyleSheet(
+            "QPushButton { background-color: #0078d4; color: white; }"
+            "QPushButton:disabled { background-color: #a4c8e3; color: #444; }"
+        )
 
     def _track_worker(self, worker: QRunnable) -> None:
         self._workers.add(worker)

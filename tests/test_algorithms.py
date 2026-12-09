@@ -44,6 +44,25 @@ def test_all_algorithms_produce_a_valid_composition() -> None:
         }
 
 
+@pytest.mark.parametrize(("identifier", "label"), algorithms.ALGORITHM_LABELS.items())
+def test_display_names_and_legacy_identifiers_produce_same_composition(
+    identifier: str, label: str
+) -> None:
+    source = make_segments()
+    options = {
+        "seed": 7,
+        "target_segments": list(reversed(source)),
+        "target_duration": 5.0,
+    }
+    legacy = compose(source, identifier, ["Level"], **options)
+    renamed = compose(source, label, ["Level"], **options)
+    assert renamed.algorithm == identifier
+    assert [segment.index for segment in renamed.segments] == [
+        segment.index for segment in legacy.segments
+    ]
+    assert renamed.event_durations == legacy.event_durations
+
+
 def test_feature_sort_respects_reverse() -> None:
     segments = make_segments()
     ascending = compose(segments, "Feature sort", ["Level"])

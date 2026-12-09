@@ -12,6 +12,8 @@ def synthesize(composition: Composition, crossfade_ms: float = 40.0) -> tuple[np
         raise ValueError("Cannot render an empty composition")
     sample_rate = composition.segments[0].sample_rate
     overlap_samples = max(0, round(crossfade_ms * sample_rate / 1000))
+    if composition.event_durations is not None:
+        return _synthesize_timed(composition, sample_rate, overlap_samples), sample_rate
     output = np.empty(0, dtype=np.float32)
     for segment in composition.segments:
         if segment.sample_rate != sample_rate:
@@ -26,6 +28,42 @@ def synthesize(composition: Composition, crossfade_ms: float = 40.0) -> tuple[np
         else:
             output = np.concatenate((output, samples))
     return output, sample_rate
+
+
+def _synthesize_timed(
+    composition: Composition, sample_rate: int, overlap_samples: int
+) -> np.ndarray:
+    durations = composition.event_durations
+    assert durations is not None
+    if len(durations) != len(composition.segments):
+        raise ValueError("Each timed segment must have an event duration")
+    output = []
+    elapsed = 0.0
+    previous_samples = None
+    previous_length = 0
+    previous_slot_length = 0
+    for segment, duration in zip(composition.segments, durations, strict=True):
+        if segment.sample_rate != sample_rate:
+            raise ValueError("All segments must have the same sample rate")
+        samples = np.asarray(segment.samples, dtype=np.float32)
+        if not len(samples) or duration <= 0:
+            raise ValueError("Timed segments and their durations must be nonempty")
+        start = round(elapsed * sample_rate)
+        elapsed += duration
+        length = round(elapsed * sample_rate) - start
+        slot = np.resize(samples, length)
+        overlap = min(overlap_samples, previous_slot_length, length)
+        if overlap and previous_samples is not None:
+            continuation = previous_samples[
+                (np.arange(overlap) + previous_length) % len(previous_samples)
+            ]
+            fade_in = np.linspace(0.0, 1.0, overlap, endpoint=False, dtype=np.float32)
+            slot[:overlap] = continuation * (1.0 - fade_in) + slot[:overlap] * fade_in
+        output.append(slot)
+        previous_samples = samples
+        previous_length = length
+        previous_slot_length = length
+    return np.concatenate(output)
 
 
 def export_composition(

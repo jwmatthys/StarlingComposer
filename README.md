@@ -17,8 +17,9 @@ then rearranges the segments with a selection of deterministic and randomized al
 
 Minimum, maximum, and fixed segment lengths are entered in milliseconds. Maximum length
 defaults to 1000 ms and applies to every segmentation mode. Optionally, set a target
-composition length such as `2:30`; the selected algorithm will repeat or trim its segment
-order to approximate that rendered duration.
+composition length such as `2:30`; most methods repeat or trim their segment order to
+approximate that rendered duration. Target Audio Imitation instead truncates or cycles
+the target timeline, and uses the target file's full length when no length is specified.
 Select **Limit loudness jumps** to keep consecutive segments within 6 dB of RMS energy.
 This requires RMS energy to be analyzed from the source, but it does not need to be selected
 as a recomposition feature. The algorithm chooses a compatible alternative when necessary,
@@ -32,7 +33,7 @@ power-of-two spans: quarter-beat, half-beat, one beat, two beats, and four beats
 onset activity and higher sensitivity favor shorter beat divisions; quieter regions favor
 longer combinations.
 
-Target-based algorithms expose target-audio selection inside the Recomposition area. Choose
+Target Audio Imitation exposes target-audio selection inside the Recomposition area. Choose
 and analyze the target after analyzing the source; its segmentation and features will
 match the source analysis. The bottom progress indicator shows whether source analysis,
 target analysis, or rendering is active.
@@ -46,18 +47,17 @@ subphrase events are retained.
 speech using pauses. Increase minimum segment length when a recomposition should use longer
 complete utterances.
 
-## Algorithms
+## Recomposition methods
 
-- Feature sort
-- Nearest-neighbor walk
-- Similarity clump walk
-- Lévy flight
-- Markov transition
-- Similarity mashup: replaces each source segment with the most similar different
-  source segment, following the original order. Segments may be reused.
-- Cluster then shuffle
-- Random with constraints
-- Target-audio concatenative resynthesis
+- Feature Gradient
+- Random Walk
+- Motif Wander
+- Lévy Flight
+- Style Imitation
+- Self-Imitation: follows the source's sequence using similar alternate segments.
+- Section Shuffle
+- Fragmentation
+- Target Audio Imitation
 
 See [Recomposition Methods](RECOMPOSITION_METHODS.md) for detailed descriptions and
 suggested uses.

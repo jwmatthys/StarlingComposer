@@ -40,9 +40,12 @@ class Composition:
     seed: int
     algorithm: str
     crossfade_ms: float = 0.0
+    event_durations: tuple[float, ...] | None = None
 
     @property
     def duration(self) -> float:
+        if self.event_durations is not None:
+            return sum(self.event_durations)
         overlap = self.crossfade_ms / 1000
         duration = sum(segment.duration for segment in self.segments)
         for previous, current in zip(

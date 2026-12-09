@@ -7,17 +7,57 @@ import numpy as np
 from .features import feature_matrix
 from .models import Composition, Segment
 
-ALGORITHMS = (
-    "Feature sort",
-    "Nearest-neighbor walk",
-    "Similarity clump walk",
-    "Lévy flight",
-    "Markov transition",
-    "Similarity mashup",
-    "Cluster then shuffle",
-    "Random with constraints",
-    "Target-audio concatenative resynthesis",
-)
+ALGORITHM_LABELS = {
+    "Feature sort": "Feature Gradient",
+    "Nearest-neighbor walk": "Random Walk",
+    "Similarity clump walk": "Motif Wander",
+    "Lévy flight": "Lévy Flight",
+    "Markov transition": "Style Imitation",
+    "Similarity mashup": "Self-Imitation",
+    "Cluster then shuffle": "Section Shuffle",
+    "Random with constraints": "Fragmentation",
+    "Target-audio concatenative resynthesis": "Target Audio Imitation",
+}
+ALGORITHMS = tuple(ALGORITHM_LABELS)
+ALGORITHM_DESCRIPTIONS = {
+    "Feature sort": (
+        "Arranges segments from one extreme of a selected feature to the other, "
+        "creating a gradual progression."
+    ),
+    "Nearest-neighbor walk": (
+        "Starts from a random segment and repeatedly chooses the most similar unused "
+        "segment, creating an evolving sequence."
+    ),
+    "Similarity clump walk": (
+        "Revisits related material before wandering to another region, creating "
+        "motivic recurrence. Segments may repeat or be omitted."
+    ),
+    "Lévy flight": (
+        "Moves mostly between similar segments, with occasional larger jumps, "
+        "using each source segment once."
+    ),
+    "Markov transition": (
+        "Learns transitions between groups of related material and uses them to "
+        "generate a new ordering in the source's style."
+    ),
+    "Similarity mashup": (
+        "Follows the source's sequence, replacing each segment with a similar "
+        "different segment from the same recording."
+    ),
+    "Cluster then shuffle": (
+        "Groups related material into sections, then shuffles both the sections "
+        "and the segments within them."
+    ),
+    "Random with constraints": (
+        "Reorders material randomly while preferentially avoiding adjacent "
+        "segments from the original recording."
+    ),
+    "Target-audio concatenative resynthesis": (
+        "Follows another recording's timing and changing characteristics using "
+        "similar segments from the source."
+    ),
+}
+_ALGORITHM_IDS_BY_LABEL = {label: identifier for identifier, label in ALGORITHM_LABELS.items()}
 
 
 def compose(
@@ -33,6 +73,7 @@ def compose(
     crossfade_ms: float = 40.0,
     limit_rms_jumps: bool = False,
 ) -> Composition:
+    algorithm = _ALGORITHM_IDS_BY_LABEL.get(algorithm, algorithm)
     if algorithm not in ALGORITHMS:
         raise ValueError(f"Unknown algorithm: {algorithm}")
     if not segments:
@@ -79,9 +120,37 @@ def compose(
         rms_array = np.asarray(rms_values)
         select_transition = partial(_limit_rms_transition, rms=rms_array, matrix=matrix)
 
-    if target_duration is not None:
-        if target_duration <= 0:
-            raise ValueError("Target duration must be positive")
+    if target_duration is not None and target_duration <= 0:
+        raise ValueError("Target duration must be positive")
+    event_durations = None
+    if algorithm == "Target-audio concatenative resynthesis":
+        assert target_segments is not None
+        durations = [segment.duration for segment in target_segments]
+        if any(duration <= 0 for duration in durations):
+            raise ValueError("Target segments must have positive durations")
+        if target_duration is None:
+            event_durations = durations
+        else:
+            original_order = order
+            order = []
+            event_durations = []
+            elapsed = 0.0
+            position = 0
+            while elapsed < target_duration:
+                index = position % len(original_order)
+                duration = min(durations[index], target_duration - elapsed)
+                order.append(original_order[index])
+                event_durations.append(duration)
+                elapsed += duration
+                position += 1
+        if select_transition is not None:
+            constrained = []
+            for index in order:
+                constrained.append(
+                    select_transition(index, constrained[-1] if constrained else None)
+                )
+            order = constrained
+    elif target_duration is not None:
         order = _fit_order_to_duration(
             order, segments, target_duration, crossfade_ms, select_transition
         )
@@ -95,6 +164,7 @@ def compose(
         seed,
         algorithm,
         crossfade_ms,
+        tuple(event_durations) if event_durations is not None else None,
     )
 
 

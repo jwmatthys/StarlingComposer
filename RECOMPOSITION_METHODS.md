@@ -1,41 +1,42 @@
 # Starling Composer Recomposition Methods
 
 All methods operate on the source segments and acoustic features selected in the
-Recomposition panel. If a target length is supplied, Starling Composer trims or cycles the
-resulting order to approximate that duration using whole segments.
+Recomposition panel. Except for Target Audio Imitation, a supplied target length trims
+or cycles the resulting order to approximate that duration using whole segments.
 
-## Feature sort
+## Feature Gradient
 
-Sorts every source segment by one selected feature, from low to high. **Reverse sort
-direction** changes the order from high to low.
+Arranges segments along a progression of one selected feature, from low to high.
+**Reverse sort direction** changes the order from high to low.
 
 Use this method for a gradual transformation, such as arranging speech from quiet to
 loud or from dark to bright. Because the output follows a single ordered feature, it
 is generally the clearest and most predictable method.
 
-## Nearest-neighbor walk
+## Random Walk
 
-Chooses a random starting segment and repeatedly moves to the closest unused segment
-in the selected feature space.
+Starts from a random segment and repeatedly chooses the most acoustically similar
+unused segment, creating an organically evolving sequence.
 
 Use this method when smooth timbral transitions are desired. Each transition resembles
 the previous segment, but the complete path can still explore substantially different
 material. The seed controls the starting point.
 
-## Similarity clump walk
+## Motif Wander
 
-Builds a nearest-neighbor path through the selected feature space, starting with the
-first source segment. It then samples groups of nearby positions along that path,
-switching between a few local positions before moving to another region. Segments may
-be repeated or omitted, and the seed controls the sampling.
+Repeats and revisits related material before wandering to another region, creating
+motivic development and recurrence. It builds a path of nearest neighbors using the
+selected features, starting with the first source segment, then samples groups of
+nearby positions along that path. Segments may be repeated or omitted, and the seed
+controls the sampling.
 
 Use this method for repeating, varied fragments that move between acoustically related
 regions. By default, the result contains as many segments as the source, though its
 duration can differ; Target Length can trim or cycle the result.
 
-## Lévy flight
+## Lévy Flight
 
-Starts at a random source segment and walks through the selected feature space, using
+Starts at a random source segment and moves through related material, using
 each source segment once. At each step, unused segments are ranked by distance from
 the current segment. A power-law distribution favors nearby candidates while
 occasionally selecting more distant ones. The seed controls the walk.
@@ -44,11 +45,11 @@ Use this method for mostly smooth acoustic transitions interrupted by occasional
 timbral, harmonic, or energetic jumps. The selected features determine similarity;
 as unused segments run out, even the nearest remaining choice may be distant.
 
-## Markov transition
+## Style Imitation
 
-Groups segments into feature clusters, learns the observed cluster-to-cluster
-transitions in the original file, and generates a new sequence from that transition
-pattern. The seed controls random choices within and between clusters.
+Preserves characteristic transitions from the source while generating a new ordering.
+It groups segments by acoustic similarity and learns the observed transitions between
+groups using a Markov model. The seed controls random choices within and between groups.
 
 Use this method to preserve a recognizable transition style from the source while
 changing the exact order. The **Clusters** setting controls how coarsely the source
@@ -56,39 +57,45 @@ material is grouped.
 For each render, the seed chooses a cluster count from the inclusive **Clusters**
 range. The count is capped at the number of source segments.
 
-## Similarity mashup
+## Self-Imitation
 
-Uses only the source audio. It walks through every source segment in its original order
-and replaces it with the nearest different segment in the selected feature space.
+Recreates the shape and evolution of the source using alternate material from the same
+recording. It follows every source segment in its original order and replaces it with the
+most similar different segment according to the selected features.
 The matching segments may be reused. If there is only one source segment, it is used.
 
 Use this method to recreate the source's sequence of acoustic features using similar
 material from the same file. It does not use a target audio file. Because matching
 segments can have different lengths, the output duration can differ from the source.
 
-## Cluster then shuffle
+## Section Shuffle
 
-Groups similar source segments using the selected features, randomizes the order inside
-each cluster, and then randomizes the cluster order.
+Groups related material into sections and rearranges those sections into a new form.
+It clusters similar source segments using the selected features, randomizes the order
+inside each cluster, and then randomizes the cluster order.
 
 Use this method to alternate between distinct regions of the source's timbre, harmony,
 or energy. For each render, the seed chooses a count from the inclusive **Clusters**
 range and controls both types of shuffling. The count is capped at the number of source
 segments.
 
-## Random with constraints
+## Fragmentation
 
-Creates a seeded random order while preferentially avoiding immediate adjacency of
-neighboring segments from the same source file.
+Breaks the source into a less predictable order while avoiding overly linear playback.
+It creates a seeded random order while preferentially avoiding immediate adjacency of
+neighboring segments from the same source file when alternatives are available.
 
 Use this method for energetic fragmentation that remains less linear than the original
 recording. A fixed seed reproduces the same result.
 
-## Target-audio concatenative resynthesis
+## Target Audio Imitation
 
-Analyzes a second audio file and treats its segments as a feature contour. For eachNode.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, actions/setup-python@v5. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
-target segment, Starling Composer selects the most similar source segment. Source segments
-may be reused.
+Follows the contour of another recording, selecting source segments that imitate its
+changing characteristics. It analyzes the target recording and treats its segments as
+a feature contour. For each target segment, it selects the most similar source segment.
+Source segments may be reused. Each match starts at its target segment's time and is
+truncated or repeated to fill that segment's duration. Crossfades do not shorten the
+target timeline.
 
 Use this method to approximate the timing, energy, timbre, or harmonic contour of a
 target recording with the sonic material from another source. The selected features
@@ -104,4 +111,6 @@ A value such as `2:30` asks the selected algorithm to produce approximately two 
 and thirty seconds of audio. Starling Composer preserves whole segments and cycles the
 generated order when more material is needed. It stops at the whole-segment boundary
 nearest the requested duration, so the final file may be slightly shorter or longer.
-Crossfade overlap is included in the duration estimate.
+Crossfade overlap is included in the duration estimate. For Target Audio Imitation, a
+blank length uses the target file's full duration. An explicit length truncates or cycles
+the target timeline, including partial final segments.

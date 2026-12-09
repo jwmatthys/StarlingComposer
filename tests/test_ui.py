@@ -28,6 +28,57 @@ def test_window_starts_at_minimum_height(window: MainWindow) -> None:
     assert window.height() == window.minimumSizeHint().height()
 
 
+def test_recomposition_method_labels_and_tooltips(window: MainWindow) -> None:
+    expected = [
+        ("Feature sort", "Feature Gradient"),
+        ("Nearest-neighbor walk", "Random Walk"),
+        ("Similarity clump walk", "Motif Wander"),
+        ("Lévy flight", "Lévy Flight"),
+        ("Markov transition", "Style Imitation"),
+        ("Similarity mashup", "Self-Imitation"),
+        ("Cluster then shuffle", "Section Shuffle"),
+        ("Random with constraints", "Fragmentation"),
+        ("Target-audio concatenative resynthesis", "Target Audio Imitation"),
+    ]
+    assert window.algorithm_combo.count() == len(expected)
+    for index, (identifier, label) in enumerate(expected):
+        assert window.algorithm_combo.itemText(index) == label
+        assert window.algorithm_combo.itemData(index) == identifier
+        window.algorithm_combo.setCurrentIndex(index)
+        assert window.algorithm_combo.toolTip() == algorithms.ALGORITHM_DESCRIPTIONS[identifier]
+        assert window.cluster_controls.isEnabled() == (
+            identifier in {"Markov transition", "Cluster then shuffle"}
+        )
+        assert window.sort_feature_combo.isEnabled() == (identifier == "Feature sort")
+        assert window.target_group.isVisible() == (
+            identifier == "Target-audio concatenative resynthesis"
+        )
+
+
+@pytest.mark.parametrize(("identifier", "label"), algorithms.ALGORITHM_LABELS.items())
+def test_render_dispatches_selected_method(
+    window: MainWindow, monkeypatch: pytest.MonkeyPatch, identifier: str, label: str
+) -> None:
+    segments = [
+        Segment(i, i * 100, (i + 1) * 100, np.full(100, i / 10), 1000, Path("x.wav"),
+                {"RMS energy": np.asarray([i / 10])})
+        for i in range(4)
+    ]
+    window._analysis_finished((segments, list(reversed(segments))))
+    window.algorithm_combo.setCurrentText(label)
+    result = []
+    original = window._render_finished
+
+    def capture_result(value: object) -> None:
+        result.append(value)
+        original(value)
+
+    monkeypatch.setattr(window, "_render_finished", capture_result)
+    monkeypatch.setattr(window.pool, "start", lambda worker: worker.run())
+    window._start_render()
+    assert result[0][0].algorithm == identifier
+
+
 def test_analyze_requires_source_and_stays_disabled_while_busy(window: MainWindow) -> None:
     assert not window.analyze_button.isEnabled()
     window.source_input.setText("   ")
@@ -72,7 +123,7 @@ def test_analysis_summary_displays_actual_segment_extremes(window: MainWindow) -
 def test_cluster_range_controls(window: MainWindow) -> None:
     assert not window.cluster_controls.isEnabled()
     assert (window.cluster_min_spin.value(), window.cluster_max_spin.value()) == (6, 10)
-    window.algorithm_combo.setCurrentText("Markov transition")
+    window.algorithm_combo.setCurrentText("Style Imitation")
     assert window.cluster_controls.isEnabled()
     window.cluster_min_spin.setValue(16)
     assert (window.cluster_min_spin.value(), window.cluster_max_spin.value()) == (16, 16)
@@ -89,7 +140,7 @@ def test_render_uses_selected_cluster_range(
         for i in range(8)
     ]
     window._analysis_finished((segments, None))
-    window.algorithm_combo.setCurrentText("Cluster then shuffle")
+    window.algorithm_combo.setCurrentText("Section Shuffle")
     window.cluster_min_spin.setValue(3)
     window.cluster_max_spin.setValue(5)
     window.seed_spin.setValue(0)
@@ -159,3 +210,91 @@ def test_render_applies_loudness_limit_without_using_rms_for_sort(
     monkeypatch.setattr(window.pool, "start", lambda worker: worker.run())
     window._start_render()
     assert [segment.index for segment in result[0][0].segments] == [0, 0]
+
+
+def test_render_button_marks_changed_options_and_files(window: MainWindow) -> None:
+    assert window.render_button.text() == "Render composition"
+    window.source_input.setText("source.wav")
+    assert window.render_button.text() == "Re-render composition"
+    assert "#0078" in window.render_button.styleSheet()
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    window._analysis_finished(([segment], None))
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    assert window.render_button.text() == "Render composition"
+    assert window.render_button.styleSheet() == ""
+    window.crossfade_spin.setValue(100)
+    assert window.render_button.text() == "Re-render composition"
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    window.target_input.setText("target.wav")
+    assert window.render_button.text() == "Re-render composition"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda w: w.algorithm_combo.setCurrentText("Random Walk"),
+        lambda w: w.seed_spin.setValue(42),
+        lambda w: w.cluster_min_spin.setValue(7),
+        lambda w: w.cluster_max_spin.setValue(11),
+        lambda w: w.crossfade_spin.setValue(100),
+        lambda w: w.target_duration_input.setText("0:10"),
+        lambda w: w.reverse_check.setChecked(True),
+        lambda w: w.limit_rms_check.setChecked(True),
+        lambda w: w.composition_feature_checks[0].setChecked(False),
+        lambda w: w.sort_feature_combo.setCurrentIndex(1),
+    ],
+)
+def test_recomposition_options_mark_render_stale(window: MainWindow, change) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+        "Spectral centroid": np.asarray([1.0]),
+    })
+    window._analysis_finished(([segment], None))
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    change(window)
+    assert window.render_button.text() == "Re-render composition"
+
+
+def test_changes_during_render_keep_button_marked_stale(window: MainWindow) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    window._analysis_finished(([segment], None))
+    window._render_revision = window._composition_revision
+    window.seed_spin.setValue(42)
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    assert window.render_button.text() == "Re-render composition"
+
+
+def test_changing_source_requires_new_analysis(window: MainWindow) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    window._analysis_finished(([segment], [segment]))
+    window.source_input.setText("new-source.wav")
+    assert not window.segments
+    assert window.target_segments is None
+    assert not window.render_button.isEnabled()
+
+
+def test_audio_changes_discard_inflight_analysis(window: MainWindow) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    source_revision = window._source_revision
+    window.source_input.setText("new-source.wav")
+    window._source_analysis_finished(([segment], None), source_revision)
+    assert not window.segments
+    window._analysis_finished(([segment], None))
+    target_revision = window._target_revision
+    window.target_input.setText("new-target.wav")
+    window._checked_target_analysis_finished(
+        [segment], window._source_revision, target_revision
+    )
+    assert window.target_segments is None
