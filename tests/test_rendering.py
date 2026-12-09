@@ -60,7 +60,7 @@ def test_manifest_keeps_legacy_identifier_usable_for_composition(tmp_path: Path)
 
 
 @pytest.mark.parametrize("crossfade_ms", [0, 200])
-def test_target_resynthesis_preserves_target_event_times(crossfade_ms: int) -> None:
+def test_target_resynthesis_follows_target_with_whole_source_segments(crossfade_ms: int) -> None:
     source = [
         Segment(i, 0, length, np.full(length, value), 100, Path("source.wav"),
                 {"Level": np.asarray([value])})
@@ -76,15 +76,20 @@ def test_target_resynthesis_preserves_target_event_times(crossfade_ms: int) -> N
                           target_segments=target, crossfade_ms=crossfade_ms)
     samples, rate = synthesize(composition, crossfade_ms)
     assert rate == 100
-    assert composition.duration == pytest.approx(3)
-    assert len(samples) == 300
-    assert np.allclose(samples[50:100], 0.1)
-    assert np.allclose(samples[125:250], 0.8)
-    assert np.allclose(samples[275:300], 0.1)
+    assert len(samples) >= 300
+    assert composition.duration == pytest.approx(len(samples) / rate)
+    assert np.allclose(samples[20:40], 0.1)
+    assert np.allclose(samples[160:200], 0.8)
+    assert np.allclose(samples[285:295], 0.1)
+    assert all(
+        any(segment is candidate for candidate in source) for segment in composition.segments
+    )
 
 
 @pytest.mark.parametrize("duration", [1.25, 4.25])
-def test_target_resynthesis_explicit_duration_truncates_or_cycles_target(duration: float) -> None:
+def test_target_resynthesis_explicit_duration_cycles_target_using_whole_segments(
+    duration: float,
+) -> None:
     source = [
         Segment(i, 0, 50, np.full(50, value), 100, Path("source.wav"),
                 {"Level": np.asarray([value])})
@@ -98,9 +103,64 @@ def test_target_resynthesis_explicit_duration_truncates_or_cycles_target(duratio
     composition = compose(source, "Target-audio concatenative resynthesis", ["Level"],
                           target_segments=target, target_duration=duration, crossfade_ms=0)
     samples, _ = synthesize(composition, 0)
-    assert len(samples) == round(duration * 100)
-    assert composition.duration == pytest.approx(duration)
+    assert len(samples) == (150 if duration == 1.25 else 450)
+    assert composition.duration == pytest.approx(len(samples) / 100)
     assert np.allclose(samples[:100], 0.1)
     assert np.allclose(samples[100:125], 0.8)
     if duration > 2:
         assert np.allclose(samples[200:300], 0.1)
+
+
+def test_target_resynthesis_crossfades_complete_source_segments() -> None:
+    source = [
+        Segment(i, 0, 100, np.full(100, i, dtype=np.float32), 100, Path("source.wav"),
+                {"Level": np.asarray([i])})
+        for i in range(2)
+    ]
+    target = [
+        Segment(i, i * 80, (i + 1) * 80, np.zeros(80), 100, Path("target.wav"),
+                {"Level": np.asarray([i])})
+        for i in range(2)
+    ]
+    composition = compose(source, "Target Audio Imitation", ["Level"],
+                          target_segments=target, crossfade_ms=200)
+    samples, _ = synthesize(composition, 200)
+    assert [segment.index for segment in composition.segments] == [0, 1]
+    assert len(samples) == 180
+    np.testing.assert_allclose(samples[80:100], np.arange(20) / 20)
+    assert np.allclose(samples[100:], 1)
+
+
+def test_target_resynthesis_uses_actual_start_when_crossfade_is_limited() -> None:
+    source = [
+        Segment(i, 0, length, np.full(length, value), 100, Path("source.wav"),
+                {"Level": np.asarray([value])})
+        for i, (length, value) in enumerate(((100, 0), (10, 1)))
+    ]
+    target = [
+        Segment(i, start, end, np.zeros(end - start), 100, Path("target.wav"),
+                {"Level": np.asarray([value])})
+        for i, (start, end, value) in enumerate(((0, 80, 0), (80, 200, 1)))
+    ]
+    composition = compose(source, "Target Audio Imitation", ["Level"],
+                          target_segments=target, crossfade_ms=300)
+    assert [segment.index for segment in composition.segments[:2]] == [0, 1]
+    assert composition.duration >= 2
+    samples, rate = synthesize(composition, 300)
+    assert len(samples) == round(composition.duration * rate)
+
+
+def test_target_resynthesis_preserves_source_sample_sequence() -> None:
+    source_samples = np.linspace(0.1, 0.9, 60, dtype=np.float32)
+    source = [
+        Segment(0, 0, 60, source_samples, 100, Path("source.wav"),
+                {"Level": np.asarray([0])})
+    ]
+    target = [
+        Segment(0, 0, 100, np.zeros(100), 100, Path("target.wav"),
+                {"Level": np.asarray([0])})
+    ]
+    composition = compose(source, "Target Audio Imitation", ["Level"],
+                          target_segments=target, crossfade_ms=0)
+    samples, _ = synthesize(composition, 0)
+    np.testing.assert_array_equal(samples, np.tile(source_samples, 2))

@@ -60,7 +60,7 @@ def test_display_names_and_legacy_identifiers_produce_same_composition(
     assert [segment.index for segment in renamed.segments] == [
         segment.index for segment in legacy.segments
     ]
-    assert renamed.event_durations == legacy.event_durations
+    assert renamed.target_timed == legacy.target_timed
 
 
 def test_feature_sort_respects_reverse() -> None:

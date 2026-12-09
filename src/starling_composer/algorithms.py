@@ -53,8 +53,8 @@ ALGORITHM_DESCRIPTIONS = {
         "segments from the original recording."
     ),
     "Target-audio concatenative resynthesis": (
-        "Follows another recording's timing and changing characteristics using "
-        "similar segments from the source."
+        "Follows another recording's changing characteristics using whole, "
+        "cross-faded source segments; their timing approximates the target."
     ),
 }
 _ALGORITHM_IDS_BY_LABEL = {label: identifier for identifier, label in ALGORITHM_LABELS.items()}
@@ -105,8 +105,9 @@ def compose(
     else:
         if target_matrix is None:
             raise ValueError("Target resynthesis requires a target audio file")
-        order = _closest_order(matrix, target_matrix, allow_reuse=True)
+        order = []
     select_transition = None
+    rms_array = None
     if limit_rms_jumps:
         rms_values = []
         for segment in segments:
@@ -122,34 +123,14 @@ def compose(
 
     if target_duration is not None and target_duration <= 0:
         raise ValueError("Target duration must be positive")
-    event_durations = None
-    if algorithm == "Target-audio concatenative resynthesis":
+    target_timed = algorithm == "Target-audio concatenative resynthesis"
+    if target_timed:
         assert target_segments is not None
-        durations = [segment.duration for segment in target_segments]
-        if any(duration <= 0 for duration in durations):
-            raise ValueError("Target segments must have positive durations")
-        if target_duration is None:
-            event_durations = durations
-        else:
-            original_order = order
-            order = []
-            event_durations = []
-            elapsed = 0.0
-            position = 0
-            while elapsed < target_duration:
-                index = position % len(original_order)
-                duration = min(durations[index], target_duration - elapsed)
-                order.append(original_order[index])
-                event_durations.append(duration)
-                elapsed += duration
-                position += 1
-        if select_transition is not None:
-            constrained = []
-            for index in order:
-                constrained.append(
-                    select_transition(index, constrained[-1] if constrained else None)
-                )
-            order = constrained
+        assert target_matrix is not None
+        order = _target_timed_order(
+            segments, target_segments, matrix, target_matrix, target_duration, crossfade_ms,
+            rms_array,
+        )
     elif target_duration is not None:
         order = _fit_order_to_duration(
             order, segments, target_duration, crossfade_ms, select_transition
@@ -164,8 +145,58 @@ def compose(
         seed,
         algorithm,
         crossfade_ms,
-        tuple(event_durations) if event_durations is not None else None,
+        target_timed,
     )
+
+
+def _target_timed_order(
+    segments: list[Segment],
+    target_segments: list[Segment],
+    matrix: np.ndarray,
+    target_matrix: np.ndarray,
+    target_duration: float | None,
+    crossfade_ms: float,
+    rms: np.ndarray | None,
+) -> list[int]:
+    sample_rate = segments[0].sample_rate
+    lengths = np.asarray([len(segment.samples) for segment in segments], dtype=int)
+    if any(segment.sample_rate != sample_rate for segment in segments):
+        raise ValueError("All source segments must have the same sample rate")
+    if np.any(lengths == 0) or any(segment.duration <= 0 for segment in target_segments):
+        raise ValueError("Source and target segments must have positive durations")
+    boundaries = np.rint(
+        np.cumsum([segment.duration for segment in target_segments]) * sample_rate
+    ).astype(np.int64)
+    target_samples = int(boundaries[-1])
+    if target_samples <= 0:
+        raise ValueError("Target audio is shorter than one source sample")
+    requested_samples = (
+        target_samples if target_duration is None else round(target_duration * sample_rate)
+    )
+    if requested_samples <= 0:
+        raise ValueError("Target duration is shorter than one source sample")
+    overlap = max(0, round(crossfade_ms * sample_rate / 1000))
+    order: list[int] = []
+    end = 0
+    while end < requested_samples:
+        if order:
+            previous = order[-1]
+            starts = end - np.minimum(
+                overlap, np.minimum(lengths[previous] - 1, lengths - 1)
+            )
+        else:
+            starts = np.zeros(len(segments), dtype=int)
+        target_indices = np.searchsorted(boundaries, starts % target_samples, side="right")
+        distances = np.linalg.norm(matrix - target_matrix[target_indices], axis=1)
+        if rms is not None and order:
+            ratio = 10 ** (6 / 20)
+            compatible = (rms <= rms[previous] * ratio) & (rms * ratio >= rms[previous])
+            distances[~compatible] = np.inf
+        # Prefer the later start for equally close matches, minimizing unnecessary overlap.
+        index = int(np.lexsort((np.arange(len(segments)), -starts, distances))[0])
+        order.append(index)
+        end = int(starts[index] + lengths[index])
+    return order
 
 
 def _cluster_count(clusters: int | tuple[int, int], seed: int) -> int:
@@ -316,18 +347,6 @@ def _similarity_mashup_order(matrix: np.ndarray) -> list[int]:
     for index, vector in enumerate(matrix):
         distances = np.linalg.norm(matrix - vector, axis=1)
         distances[index] = np.inf
-        order.append(int(np.argmin(distances)))
-    return order
-
-
-def _closest_order(
-    source: np.ndarray, target: np.ndarray, *, allow_reuse: bool
-) -> list[int]:
-    order: list[int] = []
-    for target_vector in target:
-        distances = np.linalg.norm(source - target_vector, axis=1)
-        if not allow_reuse and order:
-            distances[np.asarray(order, dtype=int)] = np.inf
         order.append(int(np.argmin(distances)))
     return order
 

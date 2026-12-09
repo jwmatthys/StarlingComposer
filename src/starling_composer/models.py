@@ -40,12 +40,17 @@ class Composition:
     seed: int
     algorithm: str
     crossfade_ms: float = 0.0
-    event_durations: tuple[float, ...] | None = None
+    target_timed: bool = False
 
     @property
     def duration(self) -> float:
-        if self.event_durations is not None:
-            return sum(self.event_durations)
+        if self.target_timed and self.segments:
+            sample_rate = self.segments[0].sample_rate
+            overlap = max(0, round(self.crossfade_ms * sample_rate / 1000))
+            samples = sum(len(segment.samples) for segment in self.segments)
+            for previous, current in zip(self.segments[:-1], self.segments[1:], strict=False):
+                samples -= crossfade_length(len(previous.samples), len(current.samples), overlap)
+            return samples / sample_rate
         overlap = self.crossfade_ms / 1000
         duration = sum(segment.duration for segment in self.segments)
         for previous, current in zip(
@@ -53,3 +58,7 @@ class Composition:
         ):
             duration -= min(overlap, previous.duration, current.duration)
         return duration
+
+
+def crossfade_length(previous: int, current: int, overlap: int) -> int:
+    return min(overlap, max(0, previous - 1), max(0, current - 1))

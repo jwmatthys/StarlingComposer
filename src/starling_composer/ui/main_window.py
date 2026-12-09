@@ -4,7 +4,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, QSize, Qt, QThreadPool, QUrl, Signal, Slot
+from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtWidgets import (
     QApplication,
@@ -22,6 +23,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSlider,
     QSpinBox,
+    QStyle,
+    QStyleOptionButton,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +37,49 @@ from ..segmentation import SEGMENTATION_METHODS
 
 TARGET_ALGORITHMS = {"Target-audio concatenative resynthesis"}
 TARGET_REQUIRED_ALGORITHMS = {"Target-audio concatenative resynthesis"}
+
+
+class RenderButton(QPushButton):
+    def __init__(self) -> None:
+        super().__init__("Render composition")
+        self.accented = False
+
+    def sizeHint(self) -> QSize:
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = "Re-render composition"
+        text_size = self.fontMetrics().size(Qt.TextShowMnemonic, option.text)
+        return super().sizeHint().expandedTo(
+            self.style().sizeFromContents(QStyle.CT_PushButton, option, text_size, self)
+        )
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, event) -> None:
+        if not self.accented or not self.isEnabled():
+            super().paintEvent(event)
+            return
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        ratio = self.devicePixelRatioF()
+        background = QPixmap(self.size() * ratio)
+        background.setDevicePixelRatio(ratio)
+        background.fill(Qt.transparent)
+        painter = QPainter(background)
+        self.style().drawControl(QStyle.CE_PushButtonBevel, option, painter, self)
+        painter.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+        painter.fillRect(self.rect(), QColor(0, 120, 212, 210))
+        painter.end()
+        painter = QPainter(self)
+        painter.drawPixmap(0, 0, background)
+        option.palette.setColor(QPalette.ButtonText, Qt.white)
+        self.style().drawControl(QStyle.CE_PushButtonLabel, option, painter, self)
+        painter.end()
+
+    def set_accented(self, accented: bool) -> None:
+        self.accented = accented
+        self.update()
 
 
 class WorkerSignals(QObject):
@@ -184,6 +230,7 @@ class MainWindow(QMainWindow):
         self.rendered_path: Path | None = None
         self._composition_revision = 0
         self._render_revision: int | None = None
+        self._has_rendered = False
         self._source_revision = 0
         self._target_revision = 0
         self._temp_directory: tempfile.TemporaryDirectory[str] | None = None
@@ -340,7 +387,8 @@ class MainWindow(QMainWindow):
         self.target_duration_input = QLineEdit()
         self.target_duration_input.setPlaceholderText("Full composition, or m:ss (e.g. 2:30)")
         self.target_duration_input.setToolTip(
-            "Leave blank for the natural length (the target file length for target resynthesis). "
+            "Leave blank for the natural length (approximately the target file length for "
+            "Target Audio Imitation). "
             "Otherwise enter minutes:seconds, such as 2:30."
         )
         self.sort_feature_combo = QComboBox()
@@ -362,7 +410,7 @@ class MainWindow(QMainWindow):
         target_layout.addWidget(self.target_input, 1)
         target_layout.addWidget(target_button)
         target_layout.addWidget(self.analyze_target_button)
-        self.render_button = QPushButton("Render composition")
+        self.render_button = RenderButton()
         self.render_button.clicked.connect(self._start_render)
         self.play_button = QPushButton("Play")
         self.play_button.clicked.connect(self._toggle_playback)
@@ -570,9 +618,13 @@ class MainWindow(QMainWindow):
     def _render_finished(self, result: object) -> None:
         composition, output = result
         self.rendered_path = output
+        self._has_rendered = True
         if self._render_revision is None or self._render_revision == self._composition_revision:
             self.render_button.setText("Render composition")
-            self.render_button.setStyleSheet("")
+            self.render_button.set_accented(False)
+        else:
+            self.render_button.setText("Re-render composition")
+            self.render_button.set_accented(True)
         self._render_revision = None
         self.player.setSource(QUrl.fromLocalFile(str(output)))
         self._set_busy(
@@ -735,11 +787,9 @@ class MainWindow(QMainWindow):
 
     def _mark_composition_changed(self, *_args: object) -> None:
         self._composition_revision += 1
-        self.render_button.setText("Re-render composition")
-        self.render_button.setStyleSheet(
-            "QPushButton { background-color: #0078d4; color: white; }"
-            "QPushButton:disabled { background-color: #a4c8e3; color: #444; }"
-        )
+        if self._has_rendered:
+            self.render_button.setText("Re-render composition")
+            self.render_button.set_accented(True)
 
     def _track_worker(self, worker: QRunnable) -> None:
         self._workers.add(worker)

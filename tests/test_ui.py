@@ -214,9 +214,11 @@ def test_render_applies_loudness_limit_without_using_rms_for_sort(
 
 def test_render_button_marks_changed_options_and_files(window: MainWindow) -> None:
     assert window.render_button.text() == "Render composition"
+    initial_geometry = window.render_button.geometry()
     window.source_input.setText("source.wav")
-    assert window.render_button.text() == "Re-render composition"
-    assert "#0078" in window.render_button.styleSheet()
+    window.seed_spin.setValue(1)
+    assert window.render_button.text() == "Render composition"
+    assert not window.render_button.accented
     segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
         "RMS energy": np.asarray([0.1]),
     })
@@ -224,13 +226,40 @@ def test_render_button_marks_changed_options_and_files(window: MainWindow) -> No
     window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
                              Path("render.wav")))
     assert window.render_button.text() == "Render composition"
-    assert window.render_button.styleSheet() == ""
+    assert not window.render_button.accented
     window.crossfade_spin.setValue(100)
     assert window.render_button.text() == "Re-render composition"
+    assert window.render_button.accented
+    QApplication.processEvents()
+    assert window.render_button.geometry() == initial_geometry
     window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
                              Path("render.wav")))
     window.target_input.setText("target.wav")
     assert window.render_button.text() == "Re-render composition"
+
+
+def test_render_button_keeps_native_shape_and_size_when_accented(window: MainWindow) -> None:
+    segment = Segment(0, 0, 100, np.zeros(100), 1000, Path("source.wav"), {
+        "RMS energy": np.asarray([0.1]),
+    })
+    window._analysis_finished(([segment], None))
+    window._render_finished((algorithms.compose([segment], "Feature sort", ["RMS energy"]),
+                             Path("render.wav")))
+    QApplication.processEvents()
+    before_hint = window.render_button.sizeHint()
+    before_rect = window.render_button.geometry()
+    normal = window.render_button.grab().toImage()
+    window.seed_spin.setValue(42)
+    QApplication.processEvents()
+    accented = window.render_button.grab().toImage()
+    assert window.render_button.sizeHint() == before_hint
+    assert window.render_button.geometry() == before_rect
+    assert window.render_button.styleSheet() == ""
+    x, y = 10, accented.height() // 2
+    assert accented.pixelColor(x, y).blue() > normal.pixelColor(x, y).blue() or (
+        accented.pixelColor(x, y).blue() > accented.pixelColor(x, y).red()
+    )
+    assert accented.pixelColor(0, 0) == normal.pixelColor(0, 0)
 
 
 @pytest.mark.parametrize(

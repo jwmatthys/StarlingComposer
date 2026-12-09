@@ -1,8 +1,8 @@
 # Starling Composer Recomposition Methods
 
 All methods operate on the source segments and acoustic features selected in the
-Recomposition panel. Except for Target Audio Imitation, a supplied target length trims
-or cycles the resulting order to approximate that duration using whole segments.
+Recomposition panel. A supplied target length asks for approximately that duration
+using whole source segments.
 
 ## Feature Gradient
 
@@ -92,10 +92,10 @@ recording. A fixed seed reproduces the same result.
 
 Follows the contour of another recording, selecting source segments that imitate its
 changing characteristics. It analyzes the target recording and treats its segments as
-a feature contour. For each target segment, it selects the most similar source segment.
-Source segments may be reused. Each match starts at its target segment's time and is
-truncated or repeated to fill that segment's duration. Crossfades do not shorten the
-target timeline.
+a feature contour. As the output plays, it selects the most similar source segment for
+the target audio at each new segment's start time. Source segments play in full, with
+the selected crossfade, and may be reused. Target events that fall within a source
+segment do not interrupt it, so their timing is approximated.
 
 Use this method to approximate the timing, energy, timbre, or harmonic contour of a
 target recording with the sonic material from another source. The selected features
@@ -112,5 +112,7 @@ and thirty seconds of audio. Starling Composer preserves whole segments and cycl
 generated order when more material is needed. It stops at the whole-segment boundary
 nearest the requested duration, so the final file may be slightly shorter or longer.
 Crossfade overlap is included in the duration estimate. For Target Audio Imitation, a
-blank length uses the target file's full duration. An explicit length truncates or cycles
-the target timeline, including partial final segments.
+blank length follows the full target file; an explicit length extends or shortens the
+target timeline, cycling it as needed. The final source segment plays in full, so the
+render may extend past the requested length. Each crossfade is limited to less than
+the length of either adjoining segment so playback continues to advance.

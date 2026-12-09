@@ -18,8 +18,9 @@ then rearranges the segments with a selection of deterministic and randomized al
 Minimum, maximum, and fixed segment lengths are entered in milliseconds. Maximum length
 defaults to 1000 ms and applies to every segmentation mode. Optionally, set a target
 composition length such as `2:30`; most methods repeat or trim their segment order to
-approximate that rendered duration. Target Audio Imitation instead truncates or cycles
-the target timeline, and uses the target file's full length when no length is specified.
+approximate that rendered duration. Target Audio Imitation follows or cycles the target
+timeline using whole source segments, and uses the target file's full length when no
+length is specified; the last segment may extend beyond it.
 Select **Limit loudness jumps** to keep consecutive segments within 6 dB of RMS energy.
 This requires RMS energy to be analyzed from the source, but it does not need to be selected
 as a recomposition feature. The algorithm chooses a compatible alternative when necessary,
